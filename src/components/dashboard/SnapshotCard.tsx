@@ -98,6 +98,7 @@ export default function SnapshotCard({
   month,
   onPrevMonth,
   onNextMonth,
+  onSelectMonth,
   isMaxMonth,
   isMinMonth,
   loading,
@@ -117,6 +118,8 @@ export default function SnapshotCard({
   month: string;          // YYYY-MM (not YYYY-MM-01)
   onPrevMonth: () => void;
   onNextMonth: () => void;
+  // A month picked on the Plan card's month-end path.
+  onSelectMonth: (month: string) => void;
   // True when `month` is the furthest month Phare has materialized data for
   // (the same 12-month rolling window Timeline uses) — disables forward nav
   // rather than letting it silently do nothing.
@@ -176,6 +179,7 @@ export default function SnapshotCard({
       recurringHref={`/${locale}/recurring`}
       pathMonths={pathMonths}
       statementHistory={statementHistory}
+      onSelectMonth={onSelectMonth}
     />
   ) : null;
   // The plan leads for the current month and every month ahead (Lineu,

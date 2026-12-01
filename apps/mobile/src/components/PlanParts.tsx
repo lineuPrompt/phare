@@ -174,20 +174,21 @@ export function WhyLines({ month, why }: { month: string; why: HomeWhy | null })
 }
 
 const PATH_HEIGHT = 64;
+const PATH_LABEL_HEIGHT = 20;
 
 /**
  * Month-end balances as bars around a zero line, the viewed month lit — the
- * web's bars, from the same planPathGeometry. Read out as one list.
+ * web's bars, from the same planPathGeometry. Each month's whole column, letter
+ * included, opens it (Lineu, 2026-12-01).
  */
-export function PlanPath({ points, selectedMonth }: { points: HomePathPoint[]; selectedMonth: string }) {
+export function PlanPath({ points, selectedMonth, onSelectMonth }: {
+  points: HomePathPoint[]; selectedMonth: string; onSelectMonth: (month: string) => void;
+}) {
   const { t, locale } = useI18n();
   if (points.length < 2) return null;
   const { zero, bars } = planPathGeometry(points.map((p) => p.balance));
-  const spoken = points
-    .map((p) => t('home.plan.path.item', { month: formatMonthLong(p.month, locale), amount: formatCADLocale(p.balance, locale) }))
-    .join('; ');
   return (
-    <View accessible accessibilityLabel={`${t('home.plan.path.title')}. ${spoken}`} style={styles.gapXs}>
+    <View style={styles.gapXs}>
       <Text style={styles.small}>{t('home.plan.path.title')}</Text>
       <View style={styles.pathPlot}>
         {bars.map((bar, i) => {
@@ -209,13 +210,25 @@ export function PlanPath({ points, selectedMonth }: { points: HomePathPoint[]; s
           );
         })}
         <View style={[styles.zeroLine, { top: zero * PATH_HEIGHT }]} />
-      </View>
-      <View style={styles.pathLabels}>
-        {points.map((p) => (
-          <Text key={p.month} style={[styles.pathLabel, p.month === selectedMonth && { color: C.white }]}>
-            {planPathMonthLabel(p.month, locale)}
-          </Text>
-        ))}
+        <View style={styles.pathButtons}>
+          {points.map((p) => {
+            const selected = p.month === selectedMonth;
+            return (
+              <Pressable
+                key={p.month}
+                accessibilityRole="button"
+                accessibilityLabel={t('home.plan.path.item', { month: formatMonthLong(p.month, locale), amount: formatCADLocale(p.balance, locale) })}
+                accessibilityState={{ selected }}
+                onPress={() => onSelectMonth(p.month)}
+                style={({ pressed }) => [styles.pathButton, pressed && styles.pathButtonPressed]}
+              >
+                <Text style={[styles.pathLabel, selected && { color: C.white }]}>
+                  {planPathMonthLabel(p.month, locale)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
     </View>
   );
@@ -255,12 +268,14 @@ const styles = StyleSheet.create({
   why: { fontSize: 14, lineHeight: 20, color: C.why },
   small: { fontSize: 12, lineHeight: 17, color: C.muted },
   gapXs: { gap: theme.space.xs },
-  pathPlot: { height: PATH_HEIGHT, flexDirection: 'row' },
+  pathPlot: { height: PATH_HEIGHT + PATH_LABEL_HEIGHT, flexDirection: 'row' },
   pathSlot: { flex: 1, alignItems: 'center' },
   pathBar: { position: 'absolute', width: 14, borderRadius: 2 },
   zeroLine: { position: 'absolute', left: 0, right: 0, height: 1, backgroundColor: C.muted },
-  pathLabels: { flexDirection: 'row' },
-  pathLabel: { flex: 1, textAlign: 'center', fontSize: 10, color: C.muted },
+  pathButtons: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, flexDirection: 'row' },
+  pathButton: { flex: 1, justifyContent: 'flex-end', borderRadius: 4 },
+  pathButtonPressed: { backgroundColor: 'rgba(255,255,255,0.1)' },
+  pathLabel: { textAlign: 'center', fontSize: 10, color: C.muted },
   statement: { fontSize: 12, lineHeight: 17, color: C.card },
   savingsLines: { paddingLeft: theme.space.lg, gap: 2, paddingBottom: theme.space.xs },
   savingsLine: { flexDirection: 'row', justifyContent: 'space-between', gap: theme.space.sm },

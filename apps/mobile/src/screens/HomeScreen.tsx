@@ -221,11 +221,14 @@ function PlanCard({
   month,
   currentMonth,
   borrowed,
+  onSelectMonth,
 }: {
   plan: HomePlan;
   month: string;
   currentMonth: string;
   borrowed: number;
+  /** A month picked on the month-end path. */
+  onSelectMonth: (month: string) => void;
 }) {
   const { t, locale } = useI18n();
   const router = useRouter();
@@ -279,7 +282,7 @@ function PlanCard({
         {plan.awaitingDates && (
           <Text style={[styles.planSmall, { color: PLAN.notice }]}>{t('home.awaitingDates')}</Text>
         )}
-        <PlanPath points={plan.path} selectedMonth={month} />
+        <PlanPath points={plan.path} selectedMonth={month} onSelectMonth={onSelectMonth} />
         <StatementCheck statements={plan.statements} />
         <Text style={styles.planSmall}>{t('home.plan.note')}</Text>
       </View>
@@ -342,7 +345,7 @@ function PlanCard({
         <Text style={[styles.planSmall, { color: PLAN.notice }]}>{t('home.awaitingDates')}</Text>
       )}
 
-      <PlanPath points={plan.path} selectedMonth={month} />
+      <PlanPath points={plan.path} selectedMonth={month} onSelectMonth={onSelectMonth} />
       <StatementCheck statements={plan.statements} />
 
       <Text style={styles.planSmall}>{t('home.plan.note')}</Text>
@@ -367,6 +370,8 @@ export default function HomeScreen() {
   // The month on screen, kept across refreshes and saved entries. null = the
   // current month.
   const monthRef = useRef<string | null>(null);
+  // Two months picked quickly: only the last one asked for may land.
+  const pickRef = useRef(0);
 
   const loading = load === null && errorKey === null;
 
@@ -413,17 +418,20 @@ export default function HomeScreen() {
     async (month: string) => {
       if (!load) return;
       const context = load.context;
+      const pick = ++pickRef.current;
       setPaging(true);
       try {
         const next = await loadHomeMonth(apiGet, context, month);
+        if (pick !== pickRef.current) return;
         monthRef.current = month === context.currentMonth ? null : month;
         setLoad({ ...next, context });
         setErrorKey(null);
       } catch (err) {
+        if (pick !== pickRef.current) return;
         console.error('Home month load error:', err);
         setErrorKey(messageKeyFor(err));
       } finally {
-        setPaging(false);
+        if (pick === pickRef.current) setPaging(false);
       }
     },
     [load]
@@ -519,13 +527,13 @@ export default function HomeScreen() {
             keeps its actuals first — its Plan card only says the month has
             already happened. */}
         {load && !load.isPastMonth && (
-          <PlanCard plan={load.plan} month={load.month} currentMonth={load.context.currentMonth} borrowed={load.snapshot.borrowed} />
+          <PlanCard plan={load.plan} month={load.month} currentMonth={load.context.currentMonth} borrowed={load.snapshot.borrowed} onSelectMonth={(month) => void selectMonth(month)} />
         )}
         {load && !(load.plan.kind === 'future' && load.month > load.context.currentMonth) && (
           <SnapshotCard snapshot={load.snapshot} month={load.month} isPastMonth={load.isPastMonth} />
         )}
         {load && load.isPastMonth && (
-          <PlanCard plan={load.plan} month={load.month} currentMonth={load.context.currentMonth} borrowed={load.snapshot.borrowed} />
+          <PlanCard plan={load.plan} month={load.month} currentMonth={load.context.currentMonth} borrowed={load.snapshot.borrowed} onSelectMonth={(month) => void selectMonth(month)} />
         )}
       </ScrollView>
     </SafeAreaView>

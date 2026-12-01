@@ -29,6 +29,7 @@ export default function PlanChainTile({
   recurringHref,
   pathMonths = [],
   statementHistory = [],
+  onSelectMonth,
 }: {
   monthLabel: string;
   currentMonthLabel: string;
@@ -47,6 +48,8 @@ export default function PlanChainTile({
   // Every month the household can see, for the month-end path.
   pathMonths?: { month: string; balance: number }[];
   statementHistory?: CardStatementHistory[];
+  // A month picked on the path: the same month the nav arrows move.
+  onSelectMonth: (month: string) => void;
 }) {
   const t = useTranslations('dashboard.plan');
 
@@ -122,7 +125,7 @@ export default function PlanChainTile({
         style={{ color: '#FCD34D' }}
       />
 
-      <PlanPathChart months={pathMonths} selectedMonth={planMonth.month} locale={locale} />
+      <PlanPathChart months={pathMonths} selectedMonth={planMonth.month} locale={locale} onSelectMonth={onSelectMonth} />
       <StatementCheck history={statementHistory} cardCost={planMonth.cardCost} locale={locale} />
 
       {/* No Timeline link here: the snapshot above carries it for the

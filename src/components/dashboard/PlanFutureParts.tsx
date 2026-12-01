@@ -181,13 +181,44 @@ export function PlanWhyLine({ planMonth, monthLabel, locale }: {
   );
 }
 
+export type PathMonthItem = { month: string; letter: string; label: string; selected: boolean };
+
 /**
- * Month-end balances as bars around a zero line, the viewed month lit. Bar
- * geometry is @phare/core's planPathGeometry — the app draws the same bars.
- * The figures are also listed for screen readers.
+ * One button per month, laid over the bars: its whole column, letter included,
+ * opens that month (Lineu, 2026-12-01). No hooks, so a test can press it.
  */
-export function PlanPathChart({ months, selectedMonth, locale }: {
+export function PathMonthButtons({ items, onSelectMonth }: {
+  items: PathMonthItem[]; onSelectMonth: (month: string) => void;
+}) {
+  return (
+    <div className="absolute inset-0 flex">
+      {items.map((item) => (
+        <button
+          key={item.month}
+          type="button"
+          onClick={() => onSelectMonth(item.month)}
+          aria-label={item.label}
+          aria-current={item.selected ? 'true' : undefined}
+          title={item.label}
+          className="flex-1 min-w-0 flex items-end justify-center rounded cursor-pointer hover:bg-white/10 transition-colors text-xs leading-none pb-0.5"
+          style={{ color: item.selected ? C.white : C.muted }}
+        >
+          {item.letter}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Month-end balances as bars around a zero line, the viewed month lit; each
+ * month is a button that opens it. Bar geometry is @phare/core's
+ * planPathGeometry — the app draws the same bars. Each button carries its
+ * month and figure for screen readers and on hover.
+ */
+export function PlanPathChart({ months, selectedMonth, locale, onSelectMonth }: {
   months: { month: string; balance: number }[]; selectedMonth: string; locale: string;
+  onSelectMonth: (month: string) => void;
 }) {
   const t = useTranslations('dashboard.plan.path');
   if (months.length < 2) return null;
@@ -203,41 +234,35 @@ export function PlanPathChart({ months, selectedMonth, locale }: {
   return (
     <div className="mt-4">
       <p className="text-xs font-medium mb-1" style={{ color: C.muted }}>{t('title')}</p>
-      <svg viewBox={`0 0 ${W} ${H + 14}`} width="100%" height={H + 14} preserveAspectRatio="none" aria-hidden="true">
-        {bars.map((b, i) => {
-          const selected = months[i].month === selectedMonth;
-          return (
-            <rect
-              key={months[i].month}
-              x={i * slot + (slot - barW) / 2}
-              y={b.top * H}
-              width={barW}
-              height={Math.max(b.height * H, b.height > 0 ? 1 : 0)}
-              rx={2}
-              fill={b.negative ? C.negative : C.bar}
-              opacity={selected ? 1 : 0.45}
-            />
-          );
-        })}
-        <line x1={0} x2={W} y1={zero * H} y2={zero * H} stroke={C.muted} strokeWidth={1} />
-        {months.map((m, i) => (
-          <text
-            key={m.month}
-            x={i * slot + slot / 2}
-            y={H + 11}
-            textAnchor="middle"
-            fontSize={9}
-            fill={m.month === selectedMonth ? C.white : C.muted}
-          >
-            {planPathMonthLabel(m.month, locale)}
-          </text>
-        ))}
-      </svg>
-      <ul className="sr-only">
-        {months.map((m) => (
-          <li key={m.month}>{t('item', { month: monthName(m.month), amount: formatCurrency(m.balance, locale) })}</li>
-        ))}
-      </ul>
+      <div className="relative" style={{ height: H + 18 }}>
+        <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" aria-hidden="true">
+          {bars.map((b, i) => {
+            const selected = months[i].month === selectedMonth;
+            return (
+              <rect
+                key={months[i].month}
+                x={i * slot + (slot - barW) / 2}
+                y={b.top * H}
+                width={barW}
+                height={Math.max(b.height * H, b.height > 0 ? 1 : 0)}
+                rx={2}
+                fill={b.negative ? C.negative : C.bar}
+                opacity={selected ? 1 : 0.45}
+              />
+            );
+          })}
+          <line x1={0} x2={W} y1={zero * H} y2={zero * H} stroke={C.muted} strokeWidth={1} />
+        </svg>
+        <PathMonthButtons
+          items={months.map((m) => ({
+            month: m.month,
+            letter: planPathMonthLabel(m.month, locale),
+            label: t('item', { month: monthName(m.month), amount: formatCurrency(m.balance, locale) }),
+            selected: m.month === selectedMonth,
+          }))}
+          onSelectMonth={onSelectMonth}
+        />
+      </div>
     </div>
   );
 }

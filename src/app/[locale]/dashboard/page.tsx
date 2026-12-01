@@ -167,6 +167,9 @@ export default function DashboardPage() {
       skippedInitialSnapshotFetch.current = true; // the full load above already covers the starting month
       return;
     }
+    // Two months picked quickly: only the last one's answer may land, or one
+    // month's figures would show under another's name.
+    let superseded = false;
     setSnapshotLoading(true);
     fetch(`/api/dashboard?month=${displayMonth}&snapshotOnly=1`)
       .then(async (res) => {
@@ -177,7 +180,7 @@ export default function DashboardPage() {
         return res.json();
       })
       .then((d) => {
-        if (!d || !d.hasPlan) return;
+        if (superseded || !d || !d.hasPlan) return;
         setData((prev) => (prev ? {
           ...prev,
           month: d.month,
@@ -188,7 +191,8 @@ export default function DashboardPage() {
           cardEnvelopeRemainders: d.cardEnvelopeRemainders,
         } : prev));
       })
-      .finally(() => setSnapshotLoading(false));
+      .finally(() => { if (!superseded) setSnapshotLoading(false); });
+    return () => { superseded = true; };
   }, [displayMonth, router, locale]);
 
   const handlePrevMonth = () => {
@@ -331,6 +335,7 @@ export default function DashboardPage() {
                   month={displayMonth}
                   onPrevMonth={handlePrevMonth}
                   onNextMonth={handleNextMonth}
+                  onSelectMonth={setDisplayMonth}
                   isMaxMonth={isMaxMonth}
                   isMinMonth={isMinMonth}
                   loading={snapshotLoading}

@@ -423,6 +423,15 @@ the v1.1 list separately.**
   when asked about November and December. They still hold the Aug 6 plan
   (Groceries $550).
 
+## DATED
+
+- *(new 2026-12-01)* **Before April 2027: build iOS with the iOS 27 SDK
+  (Xcode 27).** App Store Connect warning 90725 on 1.2.0 (23), which was
+  built with the iOS 26.5 SDK. A warning today; from April 2027 uploads
+  built with an older SDK are refused. Needs an EAS image with Xcode 27
+  (`eas.json` names no image, so it uses EAS's choice) and possibly an Expo
+  SDK upgrade: check Expo's release notes first. Plan it for February 2027.
+
 ## WAITING ON DATA
 
 - (none — the upload-screen inversion became READY item 5, visual only.)
@@ -505,6 +514,7 @@ for when it thaws:
 
 | Item | Commit |
 |---|---|
+| Month-end bars open their month, web and app (2026-12-01, asked by Lineu): each column is a button (month and figure on hover and for screen readers); picking two months quickly shows only the last one; web letters no longer stretched. Browser-checked on Zezinho Test EN/FR; app not seen on a phone. Found: [failed month switch](tickets/dashboard-month-switch-failed-fetch.md) | |
 | Edit entry: change the account (2026-11-30, asked by Lineu): money in/out moves between chequing and cards from the app; PATCH /api/expenses/[id] takes `accountId` and answers it; savings, debt and transfers refused; the app confirms the move from the answer. Deploy web before the app. Live on Zezinho Test, incl. a closed cycle | _(Lineu)_ |
 | Android launch prep (2026-11-25): `preview` profile builds an installable APK; Android `eas submit` config (internal track, draft); device checklist, Play runbook (service accounts, first upload, app links), store listing EN/FR with Data safety / content rating / financial features, 512 icon + EN/FR feature graphics; Google Play Billing design (awaiting approval); export ticket. Preview + development APKs built on EAS | _(Lineu)_ |
 | Balance today = start of today (2026-11-19, approved by Lineu): the headline is the balance before entries dated today (matches the bank); "After today's entries: X" shows the end of day only when today's entries move it. New `todayStartBalance` from the same `buildCashTimeline` walk; display rule `balanceTodayDisplay` in `@phare/core`; plan chain and dip unchanged (still end of day). Web re-anchor now defaults to the start-of-day figure (an anchor dated today applies before today's entries). Web + app. Checked live 2be22642 (read-only): 1,951.36 / 1,654.60. Also: web number fields lose the up/down spinner, and the arrow keys/wheel no longer change them | _(Lineu)_ |

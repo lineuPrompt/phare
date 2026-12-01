@@ -10,11 +10,12 @@
  *   1,410.01 + 11,115.00 − 7,123.33 − 1,489.52 − 4,550.00 = −637.84
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
 import SnapshotCard from '../SnapshotCard';
-import { SavingsLines } from '../PlanFutureParts';
+import { PathMonthButtons, SavingsLines } from '../PlanFutureParts';
 import type { DashboardSummary } from '../types';
 import type { CardStatementHistory, PlanChainMonthPayload } from '@/lib/planChainHelpers';
 import en from '@/messages/en.json';
@@ -87,7 +88,7 @@ function render(locale: 'en' | 'fr', month: string, planMonth: PlanChainMonthPay
     <NextIntlClientProvider locale={locale} messages={MESSAGES[locale]} timeZone="America/Toronto">
       <SnapshotCard
         summary={SUMMARY} locale={locale} month={month}
-        onPrevMonth={() => {}} onNextMonth={() => {}} isMaxMonth={false} isMinMonth={false}
+        onPrevMonth={() => {}} onNextMonth={() => {}} onSelectMonth={() => {}} isMaxMonth={false} isMinMonth={false}
         currentMonth="2026-11" isPastMonth={month < '2026-11'}
         planMonth={planMonth} isHorizonEnd={false}
         pathMonths={PATH} statementHistory={HISTORY}
@@ -146,7 +147,7 @@ describe('Plan card — a future month shows one sum', () => {
       <NextIntlClientProvider locale="en" messages={MESSAGES.en} timeZone="America/Toronto">
         <SnapshotCard
           summary={SUMMARY} locale="en" month="2027-05"
-          onPrevMonth={() => {}} onNextMonth={() => {}} isMaxMonth={false} isMinMonth={false}
+          onPrevMonth={() => {}} onNextMonth={() => {}} onSelectMonth={() => {}} isMaxMonth={false} isMinMonth={false}
           currentMonth="2026-11" isPastMonth={false}
           planMonth={MAY} isHorizonEnd={false} pathMonths={PATH} statementHistory={HISTORY}
         />
@@ -267,5 +268,47 @@ describe('Plan card — the current month takes the same sum; past months are un
     expect(out).toContain('has already happened');
     expect(out).not.toContain('Month-end balances');
     expect(out).not.toContain('Card budgets vs real statements');
+  });
+});
+
+describe('the month-end path is navigation (2026-12-01)', () => {
+  const html = (locale: 'en' | 'fr', planMonth: PlanChainMonthPayload) => renderToStaticMarkup(
+    <NextIntlClientProvider locale={locale} messages={MESSAGES[locale]} timeZone="America/Toronto">
+      <SnapshotCard
+        summary={SUMMARY} locale={locale} month={planMonth.month}
+        onPrevMonth={() => {}} onNextMonth={() => {}} onSelectMonth={() => {}} isMaxMonth={false} isMinMonth={false}
+        currentMonth="2026-11" isPastMonth={false}
+        planMonth={planMonth} isHorizonEnd={false} pathMonths={PATH} statementHistory={HISTORY}
+      />
+    </NextIntlClientProvider>
+  );
+  const pathButtons = (out: string) =>
+    [...out.matchAll(/<button[^>]*aria-label="([^"]*\d{4}[^"]*\$[^"]*)"[^>]*>([^<]*)<\/button>/g)]
+      .map((m) => ({ label: m[1], letter: m[2], current: m[0].includes('aria-current="true"') }));
+
+  it('en: one button per month, named with its month and figure, the viewed one current', () => {
+    expect(pathButtons(html('en', MAY))).toEqual([
+      { label: 'November 2026: $2,021.03', letter: 'N', current: false },
+      { label: 'December 2026: $3,731.41', letter: 'D', current: false },
+      { label: 'January 2027: $3,053.56', letter: 'J', current: false },
+      { label: 'May 2027: -$637.84', letter: 'M', current: true },
+    ]);
+  });
+
+  it('the current month lights its own bar, in French too', () => {
+    const out = pathButtons(html('fr', NOV));
+    expect(out.map((b) => b.current)).toEqual([true, false, false, false]);
+    expect(out[0].label).toBe(`novembre 2026 : 2${NBSP}021,03${NBSP}$`);
+  });
+
+  it('pressing a month asks for that month', () => {
+    const onSelectMonth = vi.fn();
+    const items = PATH.map((p) => ({ month: p.month, letter: 'x', label: p.month, selected: false }));
+    const tree = PathMonthButtons({ items, onSelectMonth }) as ReactElement<{ children: ReactElement<{ onClick: () => void }>[] }>;
+    const buttons = tree.props.children;
+    expect(buttons).toHaveLength(4);
+    buttons[3].props.onClick();
+    buttons[0].props.onClick();
+    expect(onSelectMonth.mock.calls).toEqual([['2027-05'], ['2026-11']]);
   });
 });
