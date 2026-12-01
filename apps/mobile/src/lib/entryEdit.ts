@@ -28,7 +28,12 @@ import {
 //   - switching money out ↔ money in. PATCH /api/expenses keeps member_id when
 //     an income becomes an expense, and expenses never carry a member
 //     (CLAUDE.md §4). Ticket: expenses-patch-route-gaps.
-//   - changing the account. Neither route supports it.
+//   - changing the account of a transfer: one side would move alone.
+//
+// THE ACCOUNT (Lineu, 2026-11-30): an income or expense can move between
+// chequing and the credit cards. A server from before this ignores accountId
+// and still answers "saved", so a move counts only when the answer names the
+// account asked for (accountMoved).
 //
 // LIMITS ARE QUICK ENTRY'S (@phare/core): the PATCH route itself checks no
 // description length and no maximum amount, so the app refuses past them
@@ -65,6 +70,8 @@ export type EditDraft = {
   amount: string;
   /** '' = leave the category as it is (only for an expense). */
   categoryId: string;
+  /** The account chosen; '' = not known, leave it. */
+  accountId: string;
 };
 
 export type EditProblem = 'dateInvalid' | 'descriptionRequired' | 'descriptionTooLong' | 'amountInvalid';
@@ -79,7 +86,9 @@ export type EditProblem = 'dateInvalid' | 'descriptionRequired' | 'descriptionTo
 export function buildEditBody(
   _kind: EditableKind,
   entryType: 'income' | 'expense' | 'transfer',
-  draft: EditDraft
+  draft: EditDraft,
+  /** The account the entry is on now; '' = not known. */
+  currentAccountId: string
 ): { ok: true; body: Record<string, unknown> } | { ok: false; problem: EditProblem } {
   const date = draft.date.trim();
   if (!isCalendarDate(date)) return { ok: false, problem: 'dateInvalid' };
@@ -99,7 +108,19 @@ export function buildEditBody(
   // transfer's type is always 'transfer', so it never sends one — no separate
   // transfer branch is needed (a mutation run proved one redundant).
   if (entryType === 'expense' && draft.categoryId) body.categoryId = draft.categoryId;
+  // Only a real move is sent: an untouched account is never rewritten.
+  if (entryType !== 'transfer' && draft.accountId && draft.accountId !== currentAccountId) {
+    body.accountId = draft.accountId;
+  }
   return { ok: true, body };
+}
+
+/**
+ * Did the server do the move that was asked for? True when none was asked for.
+ * Never taken from the status alone (see THE ACCOUNT above).
+ */
+export function accountMoved(body: Record<string, unknown>, answer: { accountId?: unknown } | null | undefined): boolean {
+  return body.accountId === undefined || answer?.accountId === body.accountId;
 }
 
 /** The amount as the form shows it: a positive magnitude, never a sign. */
@@ -127,5 +148,7 @@ export function editErrorKey(err: unknown): string {
   // The savings floor (2026-11-02): the change would take a savings account
   // below zero, so the server changed nothing.
   if (err instanceof ApiError && err.code === 'BALANCE_WOULD_GO_NEGATIVE') return 'edit.errors.wouldGoNegative';
+  if (err instanceof ApiError && err.code === 'ACCOUNT_NOT_FOUND') return 'entry.errors.accountNotFound';
+  if (err instanceof ApiError && err.code === 'ACCOUNT_NOT_ALLOWED') return 'edit.errors.accountNotAllowed';
   return messageKeyFor(err);
 }

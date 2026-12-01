@@ -132,6 +132,7 @@ export default function CardDetailScreen() {
         description: e.description ?? '',
         amount: amountField(e.amount),
         recurring: e.recurringItemId !== null ? '1' : '0',
+        accountId: cardId ?? '',
       },
     });
 

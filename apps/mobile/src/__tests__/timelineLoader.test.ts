@@ -192,7 +192,7 @@ describe('what the loader reports', () => {
     // "today" would slice the wrong month on the 1st of a month.
     const r = recorder();
     const load = await createTimelineLoader(r.get, () => new Date('2026-09-16T02:30:00Z')).load('open');
-    expect(load).toMatchObject({ kind: 'ready', today: '2026-09-15' });
+    expect(load).toMatchObject({ kind: 'ready', today: '2026-09-15', accountId: 'chq-1' });
   });
 
   it('uses the zone the route returns, not the Toronto default', async () => {

@@ -33,7 +33,7 @@ import type { AccountsResponse, TimelineResponse, TimezoneResponse } from './tim
 export type Getter = <T>(path: string) => Promise<T>;
 
 export type TimelineLoad =
-  | { kind: 'ready'; data: Extract<TimelineResponse, { ok: true }>; today: string; timezone: string }
+  | { kind: 'ready'; data: Extract<TimelineResponse, { ok: true }>; today: string; timezone: string; accountId: string }
   /** No chequing account — the Timeline is chequing-scoped, so there is nothing to draw. */
   | { kind: 'noChequing' }
   /** The household has never anchored a real balance. Read-only here: the web app sets it. */
@@ -119,7 +119,7 @@ export function createTimelineLoader(get: Getter, at: () => Date = () => new Dat
       const data = await get<TimelineResponse>(timelinePath(chequing.id, withMarker, windowStart));
       if (!data.ok) return { kind: 'noAnchor' };
 
-      return { kind: 'ready', data, today, timezone: zone };
+      return { kind: 'ready', data, today, timezone: zone, accountId: chequing.id };
     },
   };
 }

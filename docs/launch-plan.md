@@ -70,6 +70,15 @@
 
 ## Phase 4: Android (paused)
 
+**Prep, 2026-11-25:** 4.3 decided by Lineu: **Google Play Billing**
+([design](google-play-billing-design.md), awaiting approval). 4.2 builds made
+(preview + development APKs); the run is
+[android-device-checklist.md](android-device-checklist.md). 4.4 text and
+graphics: [play-store-listing.md](play-store-listing.md). 4.6 config is in
+`eas.json`; the key is Lineu's ([runbook](android-play-runbook.md) §3). 4.5:
+organization accounts are exempt from the 12-tester rule (confirm on the
+account).
+
 | # | Item | Pri | Owner | Depends on | Verifiable exit criterion |
 |---|---|---|---|---|---|
 | 4.1 | Incorporation → D-U-N-S → Google Play organization account | P0 | L | None | Play Console account active |

@@ -21,6 +21,9 @@
       "ios": {
         "resourceClass": "m-medium"
       },
+      "android": {
+        "buildType": "apk"
+      },
       "env": {
         "EXPO_PUBLIC_SUPABASE_URL": "https://rmxnryjslussumwttzna.supabase.co",
         "EXPO_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_uu7muln1rtsadno473bFsw_gRGLVJOe",
@@ -43,6 +46,11 @@
         "ascApiKeyPath": "C:/Users/lineu/eas-keys/AuthKey_ZHKR9CJT2H.p8",
         "ascApiKeyId": "ZHKR9CJT2H",
         "ascApiKeyIssuerId": "deb4af9b-c497-4363-9f63-ff3302d37bf6"
+      },
+      "android": {
+        "serviceAccountKeyPath": "C:/Users/lineu/eas-keys/play-submit.json",
+        "track": "internal",
+        "releaseStatus": "draft"
       }
     }
   }

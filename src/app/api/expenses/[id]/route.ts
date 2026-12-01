@@ -21,13 +21,18 @@ async function loadEditableTransaction(
 ) {
   const { data: tx } = await supabase
     .from('transactions')
-    .select('id, is_bridge, recurring_item_id, date')
+    .select('id, is_bridge, recurring_item_id, date, type, account_id')
     .eq('id', id)
     .eq('household_id', householdId)
     .single();
   if (!tx) return { error: 'Not found' as const, status: 404 as const };
   if (tx.is_bridge) return { error: 'Bridge payments are computed automatically and cannot be edited directly.' as const, status: 400 as const };
-  return { tx: tx as { id: string; is_bridge: boolean; recurring_item_id: string | null; date: string } };
+  return {
+    tx: tx as {
+      id: string; is_bridge: boolean; recurring_item_id: string | null; date: string;
+      type: string; account_id: string | null;
+    },
+  };
 }
 
 // Editing or deleting a single materialized recurring occurrence detaches it
@@ -66,8 +71,16 @@ function tombstoneFailed(reason: string) {
   );
 }
 
-// PATCH: edit a manual entry's date/description/amount/category.
-// Body: { date?, description?, amount?, categoryId? }
+// The accounts an entry may be moved between: the ones a person spends from,
+// as quick entry offers. Never to or from savings, investments or debt: money
+// there moves by transfer, which keeps both sides and the savings floor.
+const MOVABLE_ACCOUNT_TYPES = ['chequing', 'credit_card'];
+
+// PATCH: edit a manual entry's date/description/amount/category/account.
+// Body: { date?, description?, amount?, categoryId?, accountId?, type? }
+// Answers the account the row is on now, so a client can confirm a move.
+// Card payments need nothing here: ensureBridgesForWindow recomputes them
+// from the entries on the next load, as after an amount or date edit.
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
@@ -110,11 +123,37 @@ export async function PATCH(
       }
     }
 
+    // Moving the entry to another account (2026-11-30). One side of a transfer
+    // must never move alone: that would split the pair.
+    if (patch.accountId && patch.accountId !== found.tx.account_id) {
+      if (found.tx.type !== 'income' && found.tx.type !== 'expense') {
+        return NextResponse.json({ error: 'Only money in or money out can move to another account.', code: 'ACCOUNT_NOT_ALLOWED' }, { status: 400 });
+      }
+      const ids = [patch.accountId, ...(found.tx.account_id ? [found.tx.account_id] : [])];
+      const { data: accounts, error: accountErr } = await supabase
+        .from('accounts')
+        .select('id, type')
+        .eq('household_id', householdId)
+        .in('id', ids);
+      if (accountErr) {
+        console.error('Transaction PATCH account lookup error:', accountErr);
+        return NextResponse.json({ error: `Failed to check the account: ${accountErr.message}`, code: 'LOOKUP_FAILED' }, { status: 500 });
+      }
+      const rows = (accounts ?? []) as { id: string; type: string }[];
+      if (!rows.some((a) => a.id === patch.accountId)) {
+        return NextResponse.json({ error: 'That account does not belong to this household.', code: 'ACCOUNT_NOT_FOUND' }, { status: 400 });
+      }
+      if (rows.length !== ids.length || rows.some((a) => !MOVABLE_ACCOUNT_TYPES.includes(a.type))) {
+        return NextResponse.json({ error: 'An entry can only move between chequing and credit cards.', code: 'ACCOUNT_NOT_ALLOWED' }, { status: 400 });
+      }
+    }
+
     const updates: Record<string, string | number | null> = {};
     if (patch.date !== undefined) updates.date = patch.date;
     if (patch.description !== undefined) updates.description = patch.description;
     if (patch.amount !== undefined) updates.amount = patch.amount;
     if (patch.categoryId !== undefined) updates.category_id = patch.categoryId;
+    if (patch.accountId !== undefined) updates.account_id = patch.accountId;
     // Money in/out toggle. Categories in this app are expense-only, so
     // flipping to income clears any category unless the caller sent one
     // explicitly in the same request.
@@ -156,7 +195,7 @@ export async function PATCH(
       .update(updates)
       .eq('id', id)
       .eq('household_id', householdId)
-      .select('id');
+      .select('id, account_id');
 
     if (error) {
       console.error('Transaction PATCH error:', error);
@@ -166,7 +205,7 @@ export async function PATCH(
       return NextResponse.json({ error: 'Entry no longer exists' }, { status: 409 });
     }
 
-    return NextResponse.json({ saved: true });
+    return NextResponse.json({ saved: true, accountId: updatedRows[0].account_id });
   } catch (error) {
     console.error('Transaction PATCH threw:', error);
     return NextResponse.json({ error: 'Failed to save entry' }, { status: 500 });

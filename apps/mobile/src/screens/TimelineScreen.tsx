@@ -66,7 +66,7 @@ const TONE: Record<AmountTone, string> = {
   plain: theme.color.body,
 };
 
-function EntryRow({ entry, locale, muted }: { entry: TimelineEntry; locale: Locale; muted?: boolean }) {
+function EntryRow({ entry, accountId, locale, muted }: { entry: TimelineEntry; accountId: string; locale: Locale; muted?: boolean }) {
   const { t } = useI18n();
   const router = useRouter();
   const amount = entryAmount(entry, locale);
@@ -86,6 +86,7 @@ function EntryRow({ entry, locale, muted }: { entry: TimelineEntry; locale: Loca
         amount: amountField(entry.amount),
         recurring: entry.recurringItemId !== null ? '1' : '0',
         ruleId: entry.recurringItemId ?? '',
+        accountId,
       },
     });
 
@@ -129,7 +130,7 @@ function EntryRow({ entry, locale, muted }: { entry: TimelineEntry; locale: Loca
   );
 }
 
-function UnbalancedCard({ day, locale }: { day: UnbalancedDay; locale: Locale }) {
+function UnbalancedCard({ day, accountId, locale }: { day: UnbalancedDay; accountId: string; locale: Locale }) {
   const { t } = useI18n();
   return (
     <View style={styles.unbalancedCard}>
@@ -144,6 +145,7 @@ function UnbalancedCard({ day, locale }: { day: UnbalancedDay; locale: Locale })
           // it, so it has no signedAmount and is never "future" — it already
           // happened, before the first anchor.
           entry={{ ...entry, signedAmount: 0, isFuture: false }}
+          accountId={accountId}
           locale={locale}
           muted
         />
@@ -382,7 +384,7 @@ export default function TimelineScreen() {
 
             {view.rows.map((row, index) => (
               <View key={rowKey(row, index)} onLayout={(e) => onRowLayout(index, e.nativeEvent.layout.y)}>
-                <Row row={row} locale={locale} />
+                <Row row={row} accountId={load.accountId} locale={locale} />
               </View>
             ))}
           </>
@@ -397,10 +399,10 @@ function rowKey(row: LedgerRow, index: number): string {
   return `${row.kind}-${index}`;
 }
 
-function Row({ row, locale }: { row: LedgerRow; locale: Locale }) {
+function Row({ row, accountId, locale }: { row: LedgerRow; accountId: string; locale: Locale }) {
   const { t } = useI18n();
 
-  if (row.kind === 'unbalanced') return <UnbalancedCard day={row.day} locale={locale} />;
+  if (row.kind === 'unbalanced') return <UnbalancedCard day={row.day} accountId={accountId} locale={locale} />;
 
   if (row.kind === 'balancesBegin') {
     return (
@@ -446,7 +448,7 @@ function Row({ row, locale }: { row: LedgerRow; locale: Locale }) {
       </View>
 
       {day.entries.map((entry) => (
-        <EntryRow key={entry.id} entry={entry} locale={locale} />
+        <EntryRow key={entry.id} entry={entry} accountId={accountId} locale={locale} />
       ))}
 
       <View style={[styles.endOfDay, day.isNegative && styles.endOfDayNegative]}>

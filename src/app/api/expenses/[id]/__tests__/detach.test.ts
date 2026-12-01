@@ -18,23 +18,31 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 type Row = Record<string, unknown> & { id: string };
 
 function makeFakeSupabase(
-  seed: { users: Row[]; transactions: Row[]; categories?: Row[]; recurring_skipped_dates?: Row[] },
-  opts: { tombstoneError?: { message: string; code?: string } } = {}
+  seed: { users: Row[]; transactions: Row[]; categories?: Row[]; accounts?: Row[]; recurring_skipped_dates?: Row[] },
+  opts: { tombstoneError?: { message: string; code?: string }; accountsError?: { message: string } } = {}
 ) {
   const store: Record<string, Row[]> = {
     users: [...seed.users],
     transactions: [...seed.transactions],
     categories: [...(seed.categories ?? [])],
+    accounts: [...(seed.accounts ?? [])],
     recurring_skipped_dates: [...(seed.recurring_skipped_dates ?? [])],
   };
   let idCounter = 1;
 
-  function selectChain(rows: Row[]) {
+  function selectChain(rows: Row[], error: { message: string } | null = null) {
     let result = rows;
     const api = {
       eq(field: string, value: unknown) {
         result = result.filter((r) => r[field] === value);
         return api;
+      },
+      in(field: string, values: unknown[]) {
+        return Promise.resolve(
+          error
+            ? { data: null, error }
+            : { data: result.filter((r) => values.includes(r[field])).map((r) => ({ ...r })), error: null }
+        );
       },
       single() {
         return Promise.resolve(
@@ -55,7 +63,7 @@ function makeFakeSupabase(
       if (!rows) throw new Error(`fake supabase: unknown table "${table}"`);
       return {
         select() {
-          return selectChain(rows);
+          return selectChain(rows, table === 'accounts' ? opts.accountsError ?? null : null);
         },
         insert(row: Record<string, unknown>) {
           if (table === 'recurring_skipped_dates') {
@@ -416,5 +424,108 @@ describe('PATCH/DELETE /api/expenses/[id] — a lost tombstone is never silent',
     expect(res.status).toBe(200);
     expect(supabase.currentTransactions()[0].amount).toBe(70);
     expect(supabase.currentTombstones()).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Moving an entry to another account (2026-11-30).
+// ---------------------------------------------------------------------------
+
+const CHQ = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const VISA = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const SAVINGS = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const FOREIGN = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+
+function withAccounts(tx: Row, opts: Parameters<typeof makeFakeSupabase>[1] = {}) {
+  return makeFakeSupabase({
+    users: [{ id: 'user-1', household_id: HOUSEHOLD }],
+    transactions: [tx],
+    accounts: [
+      { id: CHQ, household_id: HOUSEHOLD, type: 'chequing' },
+      { id: VISA, household_id: HOUSEHOLD, type: 'credit_card' },
+      { id: SAVINGS, household_id: HOUSEHOLD, type: 'savings' },
+      { id: FOREIGN, household_id: 'hh-other', type: 'credit_card' },
+    ],
+  }, opts);
+}
+
+describe('PATCH /api/expenses/[id] — moving an entry to another account', () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  it.each([
+    ['chequing to a card', CHQ, VISA],
+    ['a card to chequing', VISA, CHQ],
+  ])('%s: the row moves, nothing else changes, and the answer names the account', async (_l, from, to) => {
+    const before = editable({ account_id: from });
+    const supabase = withAccounts(before);
+    const { res, json } = await patchWith(supabase, { accountId: to });
+    expect(res.status).toBe(200);
+    expect(json).toEqual({ saved: true, accountId: to });
+    expect(supabase.currentTransactions()[0]).toEqual({ ...before, account_id: to });
+  });
+
+  it('money in moves too (a refund), and keeps its member', async () => {
+    const supabase = withAccounts(editable({ account_id: CHQ, type: 'income', member_id: 'mem-1', category_id: null }));
+    const { res } = await patchWith(supabase, { accountId: VISA });
+    expect(res.status).toBe(200);
+    expect(supabase.currentTransactions()[0]).toMatchObject({ account_id: VISA, member_id: 'mem-1' });
+  });
+
+  it('an edit that sends no account leaves it, and answers where it is', async () => {
+    const supabase = withAccounts(editable({ account_id: VISA }));
+    const { json } = await patchWith(supabase, { amount: 61 });
+    expect(json.accountId).toBe(VISA);
+    expect(supabase.currentTransactions()[0].account_id).toBe(VISA);
+  });
+
+  it('a recurring occurrence moves alone: tombstoned and detached', async () => {
+    const supabase = withAccounts(editable({ account_id: CHQ, recurring_item_id: 'ri-phone' }));
+    const { res } = await patchWith(supabase, { accountId: VISA });
+    expect(res.status).toBe(200);
+    expect(supabase.currentTransactions()[0]).toMatchObject({ account_id: VISA, recurring_item_id: null });
+    expect(supabase.currentTombstones()).toHaveLength(1);
+  });
+
+  it.each([
+    ["another household's account", CHQ, 'expense', FOREIGN, 'ACCOUNT_NOT_FOUND'],
+    ['a malformed id', CHQ, 'expense', 'visa', 'ACCOUNT_NOT_FOUND'],
+    ['no account', CHQ, 'expense', null, 'ACCOUNT_NOT_FOUND'],
+    ['into savings', CHQ, 'expense', SAVINGS, 'ACCOUNT_NOT_ALLOWED'],
+    ['out of savings', SAVINGS, 'income', CHQ, 'ACCOUNT_NOT_ALLOWED'],
+    ['from an account that cannot be read', FOREIGN, 'expense', CHQ, 'ACCOUNT_NOT_ALLOWED'],
+    ['one side of a transfer', CHQ, 'transfer', VISA, 'ACCOUNT_NOT_ALLOWED'],
+  ])('%s is refused, with nothing changed and nothing detached', async (_l, from, type, to, code) => {
+    const before = editable({ account_id: from, type, recurring_item_id: 'ri-phone' });
+    const supabase = withAccounts(before);
+    const { res, json } = await patchWith(supabase, { accountId: to, amount: 70 });
+    expect(res.status).toBe(400);
+    expect(json.code).toBe(code);
+    expect(supabase.currentTransactions()[0]).toEqual(before);
+    expect(supabase.currentTombstones()).toHaveLength(0);
+  });
+
+  it('a malformed id is refused before any lookup', async () => {
+    const supabase = withAccounts(editable({ account_id: CHQ }), { accountsError: { message: 'invalid input syntax for type uuid' } });
+    const { res, json } = await patchWith(supabase, { accountId: 'visa' });
+    expect(res.status).toBe(400);
+    expect(json.code).toBe('ACCOUNT_NOT_FOUND');
+  });
+
+  it('a failed account lookup is a 500 with the reason, never "not found"', async () => {
+    const supabase = withAccounts(editable({ account_id: CHQ }), { accountsError: { message: 'connection reset' } });
+    const { res, json } = await patchWith(supabase, { accountId: VISA });
+    expect(res.status).toBe(500);
+    expect(json.code).toBe('LOOKUP_FAILED');
+    expect(json.error).toContain('connection reset');
+    expect(supabase.currentTransactions()[0].account_id).toBe(CHQ);
+  });
+
+  it('re-sending the account it is already on is not a move: a savings row can still be edited', async () => {
+    const supabase = withAccounts(editable({ account_id: SAVINGS }));
+    const { res } = await patchWith(supabase, { accountId: SAVINGS, amount: 70 });
+    expect(res.status).toBe(200);
+    expect(supabase.currentTransactions()[0]).toMatchObject({ account_id: SAVINGS, amount: 70 });
   });
 });

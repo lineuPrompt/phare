@@ -638,6 +638,7 @@
     "title": "Modifier l'entrée",
     "titleTransfer": "Modifier le transfert",
     "categoryUnchanged": "Garder l'actuelle",
+    "choicesFailed": "Impossible de charger vos comptes et vos catégories; ils restent donc tels quels. Fermez cet écran, puis rouvrez-le pour les modifier.",
     "transferHint": "Enregistrer modifie les deux côtés de ce transfert.",
     "save": "Enregistrer",
     "saving": "Enregistrement…",
@@ -649,6 +650,8 @@
     "cancel": "Annuler",
     "errors": {
       "wouldGoNegative": "Cela ferait passer ce compte d'épargne sous zéro; rien n'a été modifié.",
+      "accountNotMoved": "Vos autres modifications sont enregistrées, mais le compte n'a pas pu être changé. Réessayez plus tard.",
+      "accountNotAllowed": "Une entrée ne peut être déplacée qu'entre le compte chèques et les cartes de crédit.",
       "gone": "Cette entrée n'existe plus. Elle a peut-être été modifiée ailleurs."
     },
     "detachHint": "Cette entrée fait partie d'une règle récurrente. Enregistrer ne modifie que cette occurrence — la règle elle-même reste inchangée.",

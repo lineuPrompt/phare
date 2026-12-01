@@ -37,6 +37,7 @@ export type ExpenseErrorCode =
   | 'CATEGORY_REQUIRED'
   | 'INVALID_INSTALLMENTS'
   | 'ACCOUNT_NOT_FOUND'
+  | 'ACCOUNT_NOT_ALLOWED'
   | 'CATEGORY_NOT_FOUND'
   | 'NOT_AUTHENTICATED'
   | 'NO_HOUSEHOLD'
@@ -205,6 +206,8 @@ export type ExpensePatch = {
   amount?: number;
   /** null: cleared. */
   categoryId?: string | null;
+  /** Moves the entry. Never null: an entry always has an account. */
+  accountId?: string;
   type?: 'income' | 'expense';
 };
 
@@ -261,6 +264,15 @@ export function parseExpensePatch(
       return refuse('CATEGORY_NOT_FOUND', 'That category does not belong to this household.');
     }
     value.categoryId = categoryId as string | null;
+  }
+
+  // No "none" here, unlike create (where none means chequing): an edit that
+  // does not move the entry sends no accountId at all.
+  if (b.accountId !== undefined) {
+    if (typeof b.accountId !== 'string' || !UUID.test(b.accountId)) {
+      return refuse('ACCOUNT_NOT_FOUND', 'That account does not belong to this household.');
+    }
+    value.accountId = b.accountId;
   }
 
   if (b.type !== undefined) {

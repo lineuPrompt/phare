@@ -638,6 +638,7 @@
     "title": "Edit entry",
     "titleTransfer": "Edit transfer",
     "categoryUnchanged": "Keep current",
+    "choicesFailed": "Your accounts and categories couldn't be loaded, so they stay as they are. Close this screen and open it again to change them.",
     "transferHint": "Saving changes both sides of this transfer.",
     "save": "Save changes",
     "saving": "Saving…",
@@ -649,6 +650,8 @@
     "cancel": "Cancel",
     "errors": {
       "wouldGoNegative": "That would take this savings account below zero, so nothing was changed.",
+      "accountNotMoved": "Your other changes were saved, but the account couldn't be changed. Please try again later.",
+      "accountNotAllowed": "An entry can only move between chequing and credit cards.",
       "gone": "This entry no longer exists. It may have been changed somewhere else."
     },
     "detachHint": "This is part of a recurring rule. Saving edits only this occurrence — the rule itself is unchanged.",

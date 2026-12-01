@@ -329,6 +329,17 @@ the v1.1 list separately.**
 4. **Android: verify `/diagnostics`** (Hermes timezone probe) on an EAS cloud
    build — local builds fail on Windows path length. —
    [ticket](tickets/android-diagnostics-verification.md)
+   *2026-11-25: preview APK + development APK built on EAS; the run is
+   section A of [android-device-checklist.md](android-device-checklist.md)
+   (LINEU, below).*
+4a. **Google Play Billing** (Lineu, 2026-11-25: Pro on Android through Google,
+   one entitlement across Stripe, Apple and Google). **STOP: design awaiting
+   approval** — [google-play-billing-design.md](google-play-billing-design.md)
+   (schema, entitlement, server acknowledge, RTDN). ~5 days of build; the
+   live test needs the Play account and an internal-testing install.
+4b. **Android export through the share sheet** (size limit, text not file,
+   `Courier` font missing on Android). Deletion flow → STOP. —
+   [ticket](tickets/android-export-share-limits.md)
 5. **Web onboarding entry screen — visual only** (Lineu, 2026-10-01): the
    step-by-step form becomes the primary action on /upload; the template
    download and file drop move below it as "Prefer a spreadsheet? Import
@@ -388,7 +399,16 @@ the v1.1 list separately.**
 - **Device checklist on iPhone** (onboarding, quick entry, French keypad,
   share sheet, deletion + ticket 2 live check) — deletion steps on T1/T2
   only. Steps and SQL: [mobile-v1-phase2.md](mobile-v1-phase2.md).
-- Incorporation, then D-U-N-S, then Google Play organization account.
+- Incorporation, then D-U-N-S, then Google Play organization account
+  (PHARE, sole proprietorship, NEQ 2282760505; D-U-N-S requested
+  2026-11-25). Then the steps in [android-play-runbook.md](android-play-runbook.md)
+  §2–§5 and the listing in [play-store-listing.md](play-store-listing.md)
+  (screenshots to capture; icon and feature graphics generated).
+- *(new 2026-11-25)* **Android device checklist** on the preview APK
+  (section A on the development APK):
+  [android-device-checklist.md](android-device-checklist.md).
+- *(new 2026-11-25)* Approve or amend the
+  [Google Play Billing design](google-play-billing-design.md) (§10).
 - App Store submission: create the demo household per
   [mobile-v1-phase2.md](mobile-v1-phase2.md), App Store Connect listing,
   TestFlight.
@@ -485,6 +505,8 @@ for when it thaws:
 
 | Item | Commit |
 |---|---|
+| Edit entry: change the account (2026-11-30, asked by Lineu): money in/out moves between chequing and cards from the app; PATCH /api/expenses/[id] takes `accountId` and answers it; savings, debt and transfers refused; the app confirms the move from the answer. Deploy web before the app. Live on Zezinho Test, incl. a closed cycle | _(Lineu)_ |
+| Android launch prep (2026-11-25): `preview` profile builds an installable APK; Android `eas submit` config (internal track, draft); device checklist, Play runbook (service accounts, first upload, app links), store listing EN/FR with Data safety / content rating / financial features, 512 icon + EN/FR feature graphics; Google Play Billing design (awaiting approval); export ticket. Preview + development APKs built on EAS | _(Lineu)_ |
 | Balance today = start of today (2026-11-19, approved by Lineu): the headline is the balance before entries dated today (matches the bank); "After today's entries: X" shows the end of day only when today's entries move it. New `todayStartBalance` from the same `buildCashTimeline` walk; display rule `balanceTodayDisplay` in `@phare/core`; plan chain and dip unchanged (still end of day). Web re-anchor now defaults to the start-of-day figure (an anchor dated today applies before today's entries). Web + app. Checked live 2be22642 (read-only): 1,951.36 / 1,654.60. Also: web number fields lose the up/down spinner, and the arrow keys/wheel no longer change them | _(Lineu)_ |
 | Future month = one plan sum (2026-11-14, approved by Lineu as a web-freeze exception; [ticket](tickets/future-month-real-close-omits-card-cost.md), closed): start + income + drawn − bills − savings − debt payments − cards = end, a code-chosen "why" line (extra payments, cards over what's left, starts below zero, more out than in), the month-end path (plain bars, shared geometry in `@phare/core`) and each card's budget vs the average of its last closed statements (up to 4, count stated; an approved exception to "never averages"). The current month takes the same sum from today's balance (its actuals snapshot stays); the savings line expands to its destinations, as on the snapshot. Web dashboard + app Home, same payload; a breakdown that does not add up to the cent is an error for that month only. Reconciled live 2be22642 (read-only) May/Aug/Oct to the cent; Zezinho write test passed; web and app match on 22 future months | _(Lineu)_ |
 | Open card statement counts its actual (2026-11-13, approved by Lineu): a statement already running = actual on it so far (flag `inProgress`, basis stays `actual` so installed apps don't break); future = budget, closed = actual, unchanged. Web + app | _(Lineu)_ |

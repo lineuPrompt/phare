@@ -13,8 +13,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { MANUAL_ENTRY_DESCRIPTION_MAX_CHARS } from '@phare/core';
 import { apiDelete, apiGet, apiPatch } from '../lib/api';
-import { loadEntryForm, type EntryCategory } from '../lib/quickEntry';
+import { loadEntryForm, type EntryAccount, type EntryCategory } from '../lib/quickEntry';
 import {
+  accountMoved,
   buildEditBody,
   editErrorKey,
   editProblemKey,
@@ -41,6 +42,8 @@ export type EditEntryParams = {
   recurring?: string;
   /** The entry's recurring rule, for "All from today on"; '' when none. */
   ruleId?: string;
+  /** The account the entry is on. */
+  accountId?: string;
 };
 
 /**
@@ -65,34 +68,37 @@ export default function EditEntryScreen() {
     description: params.description ?? '',
     amount: params.amount ?? '',
     categoryId: '',
+    accountId: params.accountId ?? '',
   });
-  const [categories, setCategories] = useState<EntryCategory[] | null>(null);
+  const currentAccountId = params.accountId ?? '';
+  const [choices, setChoices] = useState<{ accounts: EntryAccount[]; categories: EntryCategory[]; failed: boolean } | null>(null);
   const [busy, setBusy] = useState<'saving' | 'deleting' | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [messageKey, setMessageKey] = useState<string | null>(null);
 
-  // Categories only matter for an expense; a failure to load them leaves the
-  // category as it is ("Keep current") rather than blocking the edit.
-  const fetchCategories = useCallback(async () => {
-    if (entryType !== 'expense') return [];
+  // A transfer has neither choice. A failure to load them leaves the account
+  // and category as they are, and says so, rather than blocking the edit.
+  const fetchChoices = useCallback(async () => {
+    if (entryType !== 'income' && entryType !== 'expense') return { accounts: [], categories: [], failed: false };
     try {
-      return (await loadEntryForm(apiGet)).categories;
+      const { accounts, categories } = await loadEntryForm(apiGet);
+      return { accounts, categories, failed: false };
     } catch (err) {
-      console.error('Edit entry categories load error:', err);
-      return [];
+      console.error('Edit entry choices load error:', err);
+      return { accounts: [], categories: [], failed: true };
     }
   }, [entryType]);
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const loaded = await fetchCategories();
-      if (!cancelled) setCategories(loaded);
+      const loaded = await fetchChoices();
+      if (!cancelled) setChoices(loaded);
     })();
     return () => {
       cancelled = true;
     };
-  }, [fetchCategories]);
+  }, [fetchChoices]);
 
   const update = (patch: Partial<EditDraft>) => {
     setDraft((d) => ({ ...d, ...patch }));
@@ -103,7 +109,7 @@ export default function EditEntryScreen() {
 
   const save = async () => {
     if (!kind || !entryType || !params.id) return;
-    const built = buildEditBody(kind, entryType, draft);
+    const built = buildEditBody(kind, entryType, draft, currentAccountId);
     if (!built.ok) {
       setMessageKey(editProblemKey(built.problem));
       return;
@@ -111,8 +117,12 @@ export default function EditEntryScreen() {
     setBusy('saving');
     setMessageKey(null);
     try {
-      await apiPatch(entryPath(kind, params.id), built.body);
+      const answer = await apiPatch<{ accountId?: unknown }>(entryPath(kind, params.id), built.body);
       emitEntrySaved();
+      if (!accountMoved(built.body, answer)) {
+        setMessageKey('edit.errors.accountNotMoved');
+        return;
+      }
       close();
     } catch (err) {
       console.error('Edit entry save error:', err);
@@ -214,15 +224,32 @@ export default function EditEntryScreen() {
             accessibilityLabel={t('entry.description')}
           />
 
-          {entryType === 'expense' && (
+          {entryType !== 'transfer' && (
+            <>
+              <Text style={styles.label}>{t('entry.account')}</Text>
+              {choices === null ? (
+                <ActivityIndicator color={theme.color.heading} />
+              ) : choices.failed ? (
+                <Text style={styles.close}>{t('edit.choicesFailed')}</Text>
+              ) : (
+                <View style={styles.chips}>
+                  {choices.accounts.map((a) => (
+                    <Chip key={a.id} label={a.name} selected={draft.accountId === a.id} onPress={() => update({ accountId: a.id })} />
+                  ))}
+                </View>
+              )}
+            </>
+          )}
+
+          {entryType === 'expense' && !choices?.failed && (
             <>
               <Text style={styles.label}>{t('entry.category')}</Text>
-              {categories === null ? (
+              {choices === null ? (
                 <ActivityIndicator color={theme.color.heading} />
               ) : (
                 <View style={styles.chips}>
                   <Chip label={t('edit.categoryUnchanged')} selected={draft.categoryId === ''} onPress={() => update({ categoryId: '' })} />
-                  {categories.map((c) => (
+                  {choices.categories.map((c) => (
                     <Chip key={c.id} label={c.name} selected={draft.categoryId === c.id} onPress={() => update({ categoryId: c.id })} />
                   ))}
                 </View>
