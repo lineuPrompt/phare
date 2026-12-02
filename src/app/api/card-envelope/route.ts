@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { selectAllTransactions, byDateThenId } from '@/lib/selectAllRows';
 import { createClient } from '@/lib/supabase-server';
 import {
   categoryActualsForCard,
@@ -83,15 +84,11 @@ export async function GET(request: Request) {
     // Transactions for this card's statement cycle — the window can spill
     // into the adjacent calendar month at either end, so the query is scoped
     // to the cycle window itself, not the calendar month.
-    const { data: rawTxns } = await supabase
-      .from('transactions')
-      .select('id, account_id, amount, category_id, type, date, is_bridge, description, installment_label, recurring_item_id')
-      .eq('household_id', householdId)
-      .eq('account_id', cardId)
-      .gte('date', cycleWindow.start)
-      .lte('date', cycleWindow.end);
-
-    const txns = (rawTxns ?? []) as EnvTx[];
+    const txns = (await selectAllTransactions<EnvTx>(
+      supabase, 'card cycle transactions',
+      'id, account_id, amount, category_id, type, date, is_bridge, description, installment_label, recurring_item_id',
+      (q) => q.eq('household_id', householdId).eq('account_id', cardId).gte('date', cycleWindow.start).lte('date', cycleWindow.end)
+    )).sort(byDateThenId);
     const byCategory = categoryActualsForCard(txns, cardId, monthParam, closeDay);
 
     // Per-category entry lines for the accordion — same cycle-window filter

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { selectAllTransactions } from '@/lib/selectAllRows';
 import { createClient } from '@/lib/supabase-server';
 import {
   buildTransactionsCsv,
@@ -39,11 +40,22 @@ export async function GET(request: Request) {
     const requested = new URL(request.url).searchParams.get('locale');
     const locale = requested === 'fr' ? 'fr' : 'en';
 
-    const { data: rows, error } = await supabase
-      .from('transactions')
-      .select(TRANSACTIONS_EXPORT_SELECT)
-      .order('date', { ascending: true })
-      .order('created_at', { ascending: true });
+    // EVERY row (2026-12-02): one request stopped at 1,000 — 2be22642's export
+    // held 1,000 of its 1,313 rows. Paged by id, then put back in the order
+    // the export has always used: date, then entry time.
+    let rows: (ExportTx & { id: string; date: string; created_at?: string })[] = [];
+    let error: { code?: string; message: string; details?: string; hint?: string } | null = null;
+    try {
+      rows = (await selectAllTransactions<ExportTx & { date: string; created_at?: string }>(
+        supabase, 'export transactions', TRANSACTIONS_EXPORT_SELECT, (q) => q
+      )).sort((a, b) =>
+        a.date !== b.date ? (a.date < b.date ? -1 : 1)
+          : (a.created_at ?? '') !== (b.created_at ?? '') ? ((a.created_at ?? '') < (b.created_at ?? '') ? -1 : 1)
+          : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+      );
+    } catch (err) {
+      error = { message: err instanceof Error ? err.message : String(err) };
+    }
 
     if (error) {
       console.error('Transactions export — query failed', {
@@ -63,7 +75,7 @@ export async function GET(request: Request) {
       );
     }
 
-    const csv = buildTransactionsCsv((rows ?? []) as ExportTx[], locale, exportLabels(locale));
+    const csv = buildTransactionsCsv(rows, locale, exportLabels(locale));
 
     return new NextResponse(csv, {
       status: 200,

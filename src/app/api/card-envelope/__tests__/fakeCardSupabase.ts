@@ -97,19 +97,23 @@ export function makeFakeCardSupabase(seed: Record<string, Row[]>, opts: { userId
   function mutationChain(table: string, op: 'delete' | 'update', payload?: Row) {
     const filters: [string, unknown][] = [];
     const inFields = new Set<string>();
+    let returning = false;
     const api = {
       eq(field: string, value: unknown) { filters.push([field, value]); return api; },
       in(field: string, values: unknown[]) { inFields.add(field); filters.push([field, values]); return api; },
-      then(resolve: (v: { data: null; error: unknown }) => unknown) {
+      /** `.delete().….select()`: answers the rows it touched, as PostgREST does. */
+      select() { returning = true; return api; },
+      then(resolve: (v: { data: Row[] | null; error: unknown }) => unknown) {
         if (op === 'delete' && failDeleteTables.has(table)) {
           return Promise.resolve({ data: null, error: { message: `simulated ${table} failure` } }).then(resolve);
         }
         writes.push({ op, table, payload, filters });
         const match = (r: Row) =>
           filters.every(([f, v]) => (inFields.has(f) ? (v as unknown[]).includes(r[f]) : r[f] === v));
+        const touched = rowsOf(table).filter(match).map((r) => ({ ...r }));
         if (op === 'delete') store[table] = rowsOf(table).filter((r) => !match(r));
         else rowsOf(table).forEach((r) => { if (match(r)) Object.assign(r, payload); });
-        return Promise.resolve({ data: null, error: null }).then(resolve);
+        return Promise.resolve({ data: returning ? touched : null, error: null }).then(resolve);
       },
     };
     return api;

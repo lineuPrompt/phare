@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { selectAllTransactions, byDateThenId } from '@/lib/selectAllRows';
 import { createClient } from '@/lib/supabase-server';
 import { reconcileMonth, ReconcileTxRow, ReconcileAccountRow } from '@/lib/reconcileHelpers';
 import { isInternalHousehold } from '@/lib/internalAccess';
@@ -60,13 +61,11 @@ export async function GET(request: Request) {
         .eq('household_id', householdId)
         .order('type', { ascending: true }),
 
-      supabase
-        .from('transactions')
-        .select('id, date, description, amount, type, account_id, transfer_peer_id, is_bridge, installment_label, categories(name)')
-        .eq('household_id', householdId)
-        .gte('date', monthStart)
-        .lt('date', monthEnd)
-        .order('date', { ascending: true }),
+      selectAllTransactions<{ date: string }>(
+        supabase, 'reconcile transactions',
+        'id, date, description, amount, type, account_id, transfer_peer_id, is_bridge, installment_label, categories(name)',
+        (q) => q.eq('household_id', householdId).gte('date', monthStart).lt('date', monthEnd)
+      ).then((rows) => ({ data: rows.sort(byDateThenId) })),
     ]);
 
     const accounts = (acctResult.data ?? []) as ReconcileAccountRow[];

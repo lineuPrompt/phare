@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { selectAllTransactions } from '@/lib/selectAllRows';
 import { createClient } from '@/lib/supabase-server';
 import { businessMonth } from '@phare/core';
 import { getHouseholdTimezone } from '@/lib/householdTimezone';
@@ -32,13 +33,12 @@ export async function GET() {
       return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
 
-    const { data: txns } = await supabase
-      .from('transactions')
-      .select('date')
-      .eq('household_id', householdId);
+    const txns = await selectAllTransactions<{ date: string }>(
+      supabase, 'transaction months', 'date', (q) => q.eq('household_id', householdId)
+    );
 
     const monthsWithData = new Set<string>();
-    for (const t of (txns ?? []) as { date: string }[]) {
+    for (const t of txns) {
       monthsWithData.add(t.date.slice(0, 7));
     }
 

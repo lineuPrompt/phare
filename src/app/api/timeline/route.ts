@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { selectAllTransactions, byDateThenId } from '@/lib/selectAllRows';
 import { createClient } from '@/lib/supabase-server';
 import {
   selectAnchorsForTimeline,
@@ -201,17 +202,16 @@ export async function GET(request: Request) {
 
     const fetchStart = anchors[0].date;
 
-    const { data: rawTxns } = await supabase
-      .from('transactions')
-      .select(TRANSACTION_COLUMNS)
-      .eq('household_id', householdId)
-      .eq('account_id', chequingId)
-      .gte('date', fetchStart)
-      .lte('date', windowEnd)
-      .order('date', { ascending: true });
+    // Every row of the window, paged (2026-12-02): one request stops at 1,000
+    // without saying so, and a missed row shifts every balance after it.
+    // A failed read now throws (it used to draw a timeline from nothing).
+    const rawTxns = (await selectAllTransactions<{ date: string }>(
+      supabase, 'timeline transactions', TRANSACTION_COLUMNS,
+      (q) => q.eq('household_id', householdId).eq('account_id', chequingId).gte('date', fetchStart).lte('date', windowEnd)
+    )).sort(byDateThenId);
 
     // A draw from savings is tagged so it never reads as borrowed money.
-    const transactions: TimelineTx[] = await markWithdrawals(supabase, householdId, toTimelineTxs(rawTxns ?? []));
+    const transactions: TimelineTx[] = await markWithdrawals(supabase, householdId, toTimelineTxs(rawTxns));
 
     // ── Build ──────────────────────────────────────────────────────────────────
 
@@ -224,17 +224,14 @@ export async function GET(request: Request) {
 
     let unbalancedDays: ReturnType<typeof groupUnbalancedTransactions> = [];
     if (result.ok && result.balancesStartDate > windowStart) {
-      const { data: rawPreAnchorTxns } = await supabase
-        .from('transactions')
-        .select(TRANSACTION_COLUMNS)
-        .eq('household_id', householdId)
-        .eq('account_id', chequingId)
-        .gte('date', windowStart)
-        .lt('date', result.balancesStartDate)
-        .order('date', { ascending: true });
+      const balancesStartDate = result.balancesStartDate;
+      const rawPreAnchorTxns = (await selectAllTransactions<{ date: string }>(
+        supabase, 'pre-anchor transactions', TRANSACTION_COLUMNS,
+        (q) => q.eq('household_id', householdId).eq('account_id', chequingId).gte('date', windowStart).lt('date', balancesStartDate)
+      )).sort(byDateThenId);
 
       unbalancedDays = groupUnbalancedTransactions(
-        await markWithdrawals(supabase, householdId, toTimelineTxs(rawPreAnchorTxns ?? [])),
+        await markWithdrawals(supabase, householdId, toTimelineTxs(rawPreAnchorTxns)),
         windowStart,
         result.balancesStartDate
       );
@@ -285,24 +282,23 @@ export async function GET(request: Request) {
         // is (currentMonth + 11) − 1 = currentMonth + 10.
         const latestCycleMonth = addMonthsToMonth(currentMonth, 10);
 
-        const [{ data: goalRows }, { data: cardTxns, error: cardTxErr }, ...firsts] = await Promise.all([
+        const [{ data: goalRows }, cardTxns, ...firsts] = await Promise.all([
           supabase
             .from('monthly_goals')
             .select('account_id, card_goal, month')
             .eq('household_id', householdId)
             .in('account_id', cardIds)
             .lte('month', `${latestCycleMonth}-01`),
-          supabase
-            .from('transactions')
-            .select('account_id, date, type, amount, category_id, is_bridge')
-            .eq('household_id', householdId)
-            .in('account_id', cardIds)
-            .in('type', ['expense', 'income'])
-            // The plan needs ~2 months back (a close_day near month-start
-            // pushes a window back); the statement check needs its closed
-            // statements, the oldest starting a month before its cycle month.
-            .gte('date', `${addMonthsToMonth(currentMonth, -(STATEMENT_CHECK_LOOKBACK_MONTHS + 1))}-01`)
-            .lte('date', windowEnd),
+          // Every card row of the span, paged; a failed read throws.
+          // The plan needs ~2 months back (a close_day near month-start
+          // pushes a window back); the statement check needs its closed
+          // statements, the oldest starting a month before its cycle month.
+          selectAllTransactions<{ account_id: string; date: string; type: string; amount: number; category_id: string | null; is_bridge: boolean | null }>(
+            supabase, 'card transactions', 'account_id, date, type, amount, category_id, is_bridge',
+            (q) => q.eq('household_id', householdId).in('account_id', cardIds).in('type', ['expense', 'income'])
+              .gte('date', `${addMonthsToMonth(currentMonth, -(STATEMENT_CHECK_LOOKBACK_MONTHS + 1))}-01`)
+              .lte('date', windowEnd)
+          ),
           // Each card's first transaction ever: a statement that ended before
           // it is "no data", not a $0 statement (computeStatementHistory).
           ...cardIds.map((id) =>
@@ -315,12 +311,11 @@ export async function GET(request: Request) {
               .limit(1)
           ),
         ]);
-        if (cardTxErr) throw new Error(`card transactions read failed: ${cardTxErr.message}`);
 
         cardBudgetRows = (goalRows ?? []).map((r) => ({
           account_id: r.account_id as string, card_goal: Number(r.card_goal), month: r.month as string,
         }));
-        cardTxRows = (cardTxns ?? []).map((r) => ({
+        cardTxRows = cardTxns.map((r) => ({
           account_id: r.account_id as string, date: r.date as string, type: r.type as string, amount: Number(r.amount),
           category_id: (r.category_id ?? null) as string | null, is_bridge: (r.is_bridge ?? null) as boolean | null,
         }));
@@ -346,8 +341,10 @@ export async function GET(request: Request) {
           .eq('household_id', householdId).in('type', ['income', 'expense']),
         transferPeerIds.length === 0
           ? Promise.resolve({ data: [], error: null })
-          : supabase.from('transactions').select('id, account_id, type, amount')
-              .eq('household_id', householdId).in('id', transferPeerIds),
+          : selectAllTransactions<{ account_id: string; type: string; amount: number }>(
+              supabase, 'transfer peers', 'id, account_id, type, amount',
+              (q) => q.eq('household_id', householdId).in('id', transferPeerIds)
+            ).then((data) => ({ data, error: null }), (err: unknown) => ({ data: null, error: { message: err instanceof Error ? err.message : String(err) } })),
       ]);
       if (accountsRes.error) throw new Error(`accounts read failed: ${accountsRes.error.message}`);
       if (rulesRes.error) throw new Error(`recurring rules read failed: ${rulesRes.error.message}`);

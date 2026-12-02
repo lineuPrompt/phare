@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { selectAllTransactions } from '@/lib/selectAllRows';
 import { createClient } from '@/lib/supabase-server';
 import { isCalendarDate, MANUAL_ENTRY_DESCRIPTION_MAX_CHARS, MANUAL_ENTRY_MAX_AMOUNT } from '@phare/core';
 import { GOAL_ACCOUNT_TYPES, computeGoalBalance } from '@/lib/dashboardHelpers';
@@ -85,16 +86,18 @@ export async function POST(request: Request) {
     // the withdrawal's own date — rows dated after it do not count. A debt
     // draw has no such floor: borrowing is what makes its balance negative.
     if (kind === 'draw' && goalAccount.type !== 'debt') {
-      const { data: goalRows, error: goalRowsErr } = await supabase
-        .from('transactions')
-        .select('amount, type, account_id, date')
-        .eq('household_id', householdId)
-        .eq('account_id', goalAccountId);
-      if (goalRowsErr) {
-        console.error('Transfer POST balance read error:', goalRowsErr);
-        return NextResponse.json({ error: `Could not read the account balance: ${goalRowsErr.message}`, code: 'LOOKUP_FAILED' }, { status: 500 });
+      let goalRows: { amount: number | string; type: string; account_id: string | null; date?: string }[];
+      try {
+        goalRows = await selectAllTransactions<{ amount: number | string; type: string; account_id: string | null; date?: string }>(
+          supabase, 'account balance', 'amount, type, account_id, date',
+          (q) => q.eq('household_id', householdId).eq('account_id', goalAccountId)
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error('Transfer POST balance read error:', message);
+        return NextResponse.json({ error: `Could not read the account balance: ${message}`, code: 'LOOKUP_FAILED' }, { status: 500 });
       }
-      const available = computeGoalBalance(goalRows ?? [], goalAccountId, date);
+      const available = computeGoalBalance(goalRows, goalAccountId, date);
       if (Number(amount) > available) {
         return NextResponse.json(
           {

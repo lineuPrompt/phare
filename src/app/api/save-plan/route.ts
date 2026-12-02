@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { selectAllTransactions } from '@/lib/selectAllRows';
+import { transactionCountsByAccount } from '@/lib/accountActivity';
 import { createClient } from '@/lib/supabase-server';
 import { conversationsClient } from '@/lib/conversationsClient';
 import { categoriesWriter } from '@/lib/categoriesWriter';
@@ -118,9 +120,10 @@ export async function POST(request: Request) {
     async function buildAccountPlan() {
       if (nonChequingIds.length === 0) return planAccountActions(desiredAccounts, []);
 
-      const [{ data: txRows }, { data: bridgeRows }, { data: envRows }, { data: goalRows }] = await Promise.all([
-        supabase.from('transactions').select('account_id').eq('household_id', householdId).in('account_id', nonChequingIds),
-        supabase.from('transactions').select('bridge_source_account').eq('household_id', householdId).in('bridge_source_account', nonChequingIds),
+      const [txCounts, { data: envRows }, { data: goalRows }] = await Promise.all([
+        // Every row (accountActivity.ts): a truncated count could call an
+        // account with activity "empty" and delete it.
+        transactionCountsByAccount(supabase, householdId, nonChequingIds),
         supabase.from('card_envelope_items').select('account_id').eq('household_id', householdId).in('account_id', nonChequingIds),
         supabase.from('monthly_goals').select('account_id').eq('household_id', householdId).in('account_id', nonChequingIds),
       ]);
@@ -133,8 +136,6 @@ export async function POST(request: Request) {
         }
         return m;
       };
-      const txByAccount = tally(txRows, 'account_id');
-      const bridgeByAccount = tally(bridgeRows, 'bridge_source_account');
       const envByAccount = tally(envRows, 'account_id');
       const goalByAccount = tally(goalRows, 'account_id');
 
@@ -143,7 +144,7 @@ export async function POST(request: Request) {
         name: a.name,
         type: a.type as AccountProvenanceInfo['type'],
         file_import_id: a.file_import_id ?? null,
-        transactionCount: (txByAccount.get(a.id) ?? 0) + (bridgeByAccount.get(a.id) ?? 0),
+        transactionCount: txCounts.get(a.id) ?? 0,
         envelopeItemCount: envByAccount.get(a.id) ?? 0,
         monthlyGoalCount: goalByAccount.get(a.id) ?? 0,
       }));
@@ -204,12 +205,10 @@ export async function POST(request: Request) {
       );
 
       if (goalAccountIdsToDelete.length > 0) {
-        const { data: goalTxs } = await supabase
-          .from('transactions')
-          .select('id')
-          .eq('household_id', householdId)
-          .in('account_id', goalAccountIdsToDelete)
-          .eq('type', 'transfer');
+        const goalTxs = await selectAllTransactions(
+          supabase, 'goal transfers', 'id',
+          (q) => q.eq('household_id', householdId).in('account_id', goalAccountIdsToDelete).eq('type', 'transfer')
+        );
 
         const goalTxIds = (goalTxs ?? []).map((t) => t.id);
         if (goalTxIds.length > 0) {

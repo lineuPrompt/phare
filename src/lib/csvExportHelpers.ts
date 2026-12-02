@@ -1,4 +1,5 @@
 import { signAmount } from './timelineHelpers';
+import {  } from './selectAllRows';
 import { categoryDisplayName } from './categoryTranslations';
 import enMessages from '../messages/en.json';
 import frMessages from '../messages/fr.json';
@@ -54,7 +55,7 @@ export const UTF8_BOM = '\uFEFF';
  * means the account the money actually moved in, which is account_id.
  */
 export const TRANSACTIONS_EXPORT_SELECT =
-  'date, amount, type, description, is_bridge, recurring_item_id, source, accounts!account_id(name), categories(name, name_fr)';
+  'id, created_at, date, amount, type, description, is_bridge, recurring_item_id, source, accounts!account_id(name), categories(name, name_fr)';
 
 export const COLUMN_ORDER = [
   'date',

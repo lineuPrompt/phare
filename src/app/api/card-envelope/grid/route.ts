@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { selectAllTransactions } from '@/lib/selectAllRows';
 import { createClient } from '@/lib/supabase-server';
 import { buildGrid, gridWindowMonths, EnvTx, EnvelopeSnapshotItem } from '@/lib/envelopeHelpers';
 import { categoryDisplayName } from '@/lib/categoryTranslations';
@@ -71,15 +72,12 @@ export async function GET(request: Request) {
     const rangeStart = statementCycleWindow(months[0], closeDay).start;
     const rangeEnd = statementCycleWindow(months[months.length - 1], closeDay).end;
 
-    const { data: rawTxns, error: txnErr } = await supabase
-      .from('transactions')
-      .select('account_id, amount, category_id, type, date, is_bridge')
-      .eq('household_id', householdId)
-      .eq('account_id', cardId)
-      .gte('date', rangeStart)
-      .lte('date', rangeEnd);
-    // A failed read must not render as a grid of real-looking $0 actuals.
-    if (txnErr) throw new Error(`grid transactions read failed: ${txnErr.message}`);
+    // Every row of the range, paged; a failed read throws, never a grid of
+    // real-looking $0 actuals.
+    const rawTxns = await selectAllTransactions<EnvTx>(
+      supabase, 'grid transactions', 'account_id, amount, category_id, type, date, is_bridge',
+      (q) => q.eq('household_id', householdId).eq('account_id', cardId).gte('date', rangeStart).lte('date', rangeEnd)
+    );
 
     // All envelope-item snapshots ever saved for this card, grouped by month
     // — carried forward per-cell so future columns show the projected plan.

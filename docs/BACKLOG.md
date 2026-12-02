@@ -394,16 +394,17 @@ the v1.1 list separately.**
   event-writer test double records nothing. Diagnose first.
   [ticket](tickets/web-suite-57-failing-on-main.md)
 
-- **Unbounded `transactions` reads past 1,000 rows** (2026-12-02) — audit the
-  27 remaining readers; [ticket](tickets/unbounded-postgrest-reads.md).
-- **Letter framing gaps** (STOP: AI output) — field names in prose, a goal's
-  shortfall reused as a spending cut; [ticket](tickets/review-letter-framing-gaps.md).
+- **Letter framing gaps** (STOP: AI output) — payload field names in the prose
+  ("coaching.startingContribution"), a goal's shortfall reused as a spending
+  cut; [ticket](tickets/review-letter-framing-gaps.md).
 
 ## LINEU (needs Lineu, not code)
 
-- **Fix the December 1 letter of 2be22642 (2026-12-02).** After deploying the
-  review fix: Regenerate writes a December refresh, NOT the November letter.
-  Decide: [regenerate-reviews-month-in-progress](tickets/regenerate-reviews-month-in-progress.md).
+- **Rewrite 2be22642's November letter (decided 2026-12-02: delete the cron
+  row).** Run `scripts/2026-12-02_delete_nov_cron_letter_2be22642.sql` in the
+  SQL Editor once 4d0bcf1 is live and before 2026-12-08 07:00 UTC; the next
+  daily run rewrites November. Then ask Claude to check the new letter's card
+  figures against the Cards page (read-only).
 - **Device checklist on iPhone** (onboarding, quick entry, French keypad,
   share sheet, deletion + ticket 2 live check) — deletion steps on T1/T2
   only. Steps and SQL: [mobile-v1-phase2.md](mobile-v1-phase2.md).
@@ -522,6 +523,7 @@ for when it thaws:
 
 | Item | Commit |
 |---|---|
+| Every transactions read gets every row (2026-12-02, asked by Lineu): 22 multi-row reads (Timeline chequing, pre-anchor, plan cards, transfer and draw peers; Cards cycle, grid, bridge payments; dashboard goals; goals; reserve; transfer balance checks; debt correction; reviews archive; export; reconcile; save-plan keep/delete count) page through `selectAllTransactions` (keyset by id). Export was short for 2be22642 (1,000 of 1,313 rows). A guard test fails on any new unpaged read. 2be22642 before/after (Oct–Dec, read-only, in memory): no balance or total changed; export 1,000 → 1,313 rows | |
 | Monthly review reads every row (2026-12-02, urgent, asked by Lineu): the review's history read hit PostgREST's silent 1,000-row cap (1,104 rows) — the Dec 1 letter's card figures came from the truncated set. Every review read paged (`selectAllRows`, keyset); dashboard summary and `/api/cards/overview` share one loader with the review (`monthLedger.ts`); before any AI call the payload's month figures and each card's goal/spent/previous/over/per-category actuals must equal those loaders to the cent, else no letter + `review_guard_failed` (`payload_mismatch`); a `{{…}}` top-rec draft is retried then replaced by code's sentence; Regenerate reads last month's letter with the service role (every Regenerate since 11-03 failed 500) and returns the real reason; figure guard sees `$-682.66`. Dry run 2be22642 (real AI, nothing saved) every figure traced; Zezinho Regenerate 200, saved. Tickets: [unbounded reads](tickets/unbounded-postgrest-reads.md), [framing gaps](tickets/review-letter-framing-gaps.md) | |
 | Month-end bars open their month, web and app (2026-12-01, asked by Lineu): each column is a button (month and figure on hover and for screen readers); picking two months quickly shows only the last one; web letters no longer stretched. Browser-checked on Zezinho Test EN/FR; app not seen on a phone. Found: [failed month switch](tickets/dashboard-month-switch-failed-fetch.md) | |
 | Edit entry: change the account (2026-11-30, asked by Lineu): money in/out moves between chequing and cards from the app; PATCH /api/expenses/[id] takes `accountId` and answers it; savings, debt and transfers refused; the app confirms the move from the answer. Deploy web before the app. Live on Zezinho Test, incl. a closed cycle | _(Lineu)_ |

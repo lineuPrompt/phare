@@ -38,7 +38,10 @@ function makeFakeSupabase(seed: { users: Row[]; household_members: Row[]; accoun
     const api = {
       eq(field: string, value: unknown) { result = result.filter((r) => r[field] === value); return api; },
       in(field: string, values: unknown[]) { result = result.filter((r) => values.includes(r[field])); return api; },
-      order() { return api; },
+      // Paged reads (selectAllRows, 2026-12-02): honoured, not ignored.
+      gt(field: string, value: string) { result = result.filter((r) => String(r[field]) > value); return api; },
+      limit(n: number) { result = result.slice(0, n); return api; },
+      order(field?: string) { if (field) result = [...result].sort((a, b) => (String(a[field]) < String(b[field]) ? -1 : String(a[field]) > String(b[field]) ? 1 : 0)); return api; },
       single() {
         return Promise.resolve(result[0] ? { data: { ...result[0] }, error: null } : { data: null, error: { message: 'not found' } });
       },

@@ -1,25 +1,23 @@
 # Unbounded reads stop at 1,000 rows without saying so
 
-**Filed** 2026-12-02, from the December 1 review of 2be22642.
+**Filed** 2026-12-02. **Status:** FIXED 2026-12-02 (uncommitted until Lineu commits).
 
-**Status:** OPEN. Audit, then fix route by route.
+PostgREST answers at most 1,000 rows per request and gives no error. Every
+multi-row `transactions` read now goes through `selectAllTransactions`
+(src/lib/selectAllRows.ts: keyset pages by id, exact count). Reads that can
+return at most one row (`single`, `maybeSingle`, `limit(1)`, head counts,
+lookups by `id` or `transfer_peer_id`) stay as they were.
+`src/lib/__tests__/transactionsReadsPaged.test.ts` fails on any new unpaged
+read in `src/`, `apps/mobile/src` or `packages/core/src`.
 
-## The problem
+Already short for 2be22642 (1,313 rows) before the fix: the CSV export
+(1,000 of 1,313 rows), the internal reconcile months list, and the monthly
+review (fixed in 4d0bcf1).
 
-PostgREST answers at most `max_rows` rows per request (1,000 on Supabase)
-and gives no error when it stops. 2be22642 has 1,313 transactions and adds
-roughly 70 a month, plus 12 months of materialized future rows per rule.
+Mobile never reads the table directly; it calls the web routes fixed here.
 
-The monthly review's own reads (history, goal accounts, trends, month
-ahead), the dashboard's month summary, `/api/cards/overview` and the cron's
-months read now go through `selectAllRows` (keyset pages, exact count;
-`src/lib/selectAllRows.ts`). 27 files under `src/app` and `src/lib` still
-read `transactions`. Any of them whose filter can match more than 1,000
-rows is silently wrong past that point. First suspects: an all-time read on
-one account (goal balances on `/api/dashboard` and `/api/goals`), the
-Timeline range, `/api/expenses` without a month, exports.
-
-## What to do
-
-For each read: can it exceed 1,000 rows within two years? If yes, move it
-to `selectAllRows` + `afterKey`. No new code path: reuse those two.
+Not tested at the boundary, because neither can pass 1,000 rows:
+- save-plan's `goal transfers` read only covers accounts already confirmed
+  to hold zero rows.
+- `ensureBridgesForWindow`'s existing-bridge read returns one row per card
+  per month.

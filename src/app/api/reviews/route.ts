@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { selectAllTransactions } from '@/lib/selectAllRows';
 import { createClient } from '@/lib/supabase-server';
 import { conversationsClient } from '@/lib/conversationsClient';
 import { computeMonthTotals, type TxRow, type AccountRow } from '@/lib/dashboardHelpers';
@@ -99,12 +100,10 @@ export async function GET() {
 
       // One range covering the earliest month through the latest, rather than
       // a query per month. `months` is sorted ascending by monthsNeedingFigures.
-      const { data: rawTx } = await supabase
-        .from('transactions')
-        .select('id, amount, type, account_id, transfer_peer_id, date')
-        .eq('household_id', householdId)
-        .gte('date', `${months[0]}-01`)
-        .lt('date', monthEnd(months[months.length - 1]));
+      const rawTx = await selectAllTransactions<{ date: string }>(
+        supabase, 'review months transactions', 'id, amount, type, account_id, transfer_peer_id, date',
+        (q) => q.eq('household_id', householdId).gte('date', `${months[0]}-01`).lt('date', monthEnd(months[months.length - 1]))
+      );
 
       const txByMonth = new Map<string, TxRow[]>();
       for (const tx of (rawTx ?? []) as (TxRow & { date: string })[]) {

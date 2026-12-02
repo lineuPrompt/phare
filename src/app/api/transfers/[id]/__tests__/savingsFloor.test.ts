@@ -19,8 +19,12 @@ function makeStore(seed: Record<string, Row[]>) {
 
   function query(table: string, mode: 'select' | 'update' | 'delete', patch?: Record<string, unknown>) {
     const filters: Filter[] = [];
+    let orderBy: string | null = null;
+    let limitN: number | null = null;
     const run = () => {
-      const hit = rows(table).filter((r) => filters.every((f) => f(r)));
+      let hit = rows(table).filter((r) => filters.every((f) => f(r)));
+      if (orderBy) { const k = orderBy; hit = [...hit].sort((a, b) => (String(a[k]) < String(b[k]) ? -1 : String(a[k]) > String(b[k]) ? 1 : 0)); }
+      if (limitN !== null) hit = hit.slice(0, limitN);
       if (mode === 'update') hit.forEach((r) => Object.assign(r, patch));
       if (mode === 'delete') store[table] = rows(table).filter((r) => !hit.includes(r));
       return hit.map((r) => ({ ...r }));
@@ -28,6 +32,10 @@ function makeStore(seed: Record<string, Row[]>) {
     const api = {
       eq(f: string, v: unknown) { filters.push((r) => r[f] === v); return api; },
       in(f: string, vs: unknown[]) { filters.push((r) => vs.includes(r[f])); return api; },
+      // Paged reads (selectAllRows, 2026-12-02): honoured, not ignored.
+      gt(f: string, v: string) { filters.push((r) => String(r[f]) > v); return api; },
+      order(f: string) { orderBy = f; return api; },
+      limit(n: number) { limitN = n; return api; },
       select() { return api; },
       maybeSingle: async () => ({ data: run()[0] ?? null, error: null }),
       single: async () => { const d = run()[0]; return d ? { data: d, error: null } : { data: null, error: { message: 'none' } }; },

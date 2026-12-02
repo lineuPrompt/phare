@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { selectAllTransactions } from '@/lib/selectAllRows';
 import { createClient } from '@/lib/supabase-server';
 import { computeGoalBalance, GOAL_ACCOUNT_TYPES, acceptsOpeningBalance } from '@/lib/dashboardHelpers';
 import { setOpeningBalance } from '@/lib/openingBalance';
@@ -121,13 +122,13 @@ export async function PATCH(
         return NextResponse.json({ error: 'Amount owed must be a non-negative number' }, { status: 400 });
       }
       const today = businessToday(timezone);
-      const { data: allTxns } = await supabase
-        .from('transactions')
-        .select('amount, type, account_id, date')
-        .eq('household_id', householdId)
-        .eq('account_id', id);
+      // Every row of the account (selectAllTransactions): one request stops at 1,000.
+      const allTxns = await selectAllTransactions<{ amount: number | string; type: string; account_id: string | null; date?: string }>(
+        supabase, 'account transactions', 'amount, type, account_id, date',
+        (q) => q.eq('household_id', householdId).eq('account_id', id)
+      );
       const currentBalance = computeGoalBalance(
-        (allTxns ?? []) as { amount: number | string; type: string; account_id: string | null; date?: string }[],
+        allTxns,
         id,
         today
       );

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { selectAllTransactions, byDateThenId } from '@/lib/selectAllRows';
 import { createClient } from '@/lib/supabase-server';
 import { computeGoalBalance } from '@/lib/dashboardHelpers';
 import { computeContributionDrift } from '@/lib/contributionDrift';
@@ -84,14 +85,16 @@ export async function GET() {
     const timezone = await getHouseholdTimezone(supabase, householdId);
     const today = businessToday(timezone);
 
-    const { data: txRows, error: txErr } = await supabase
-      .from('transactions')
-      .select('id, amount, type, account_id, date, description')
-      .eq('household_id', householdId)
-      .eq('account_id', linkedAccountId)
-      .order('date', { ascending: false });
-    if (txErr) return readFailed('transactions', txErr);
-    const allTx = (txRows ?? []) as {
+    let txRows: { id: string; date: string }[];
+    try {
+      txRows = (await selectAllTransactions<{ date: string }>(
+        supabase, 'reserve transactions', 'id, amount, type, account_id, date, description',
+        (q) => q.eq('household_id', householdId).eq('account_id', linkedAccountId)
+      )).sort(byDateThenId).reverse(); // newest first, as before
+    } catch (err) {
+      return readFailed('transactions', { message: (err instanceof Error ? err.message : String(err)).replace(/^[\w -]+ read failed: /, '') });
+    }
+    const allTx = txRows as unknown as {
       id: string; amount: number | string; type: string; account_id: string | null;
       date: string; description: string | null;
     }[];

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { selectAllTransactions } from '@/lib/selectAllRows';
 import { createClient } from '@/lib/supabase-server';
 import { conversationsClient } from '@/lib/conversationsClient';
 import { computeGoalBalance, GOAL_ACCOUNT_TYPES } from '@/lib/dashboardHelpers';
@@ -294,12 +295,10 @@ export async function GET(request: Request) {
 
     let goalTxData: { amount: number | string; type: string; account_id: string | null; date?: string }[] = [];
     if (goalIds.length > 0) {
-      const { data } = await supabase
-        .from('transactions')
-        .select('amount, type, account_id, date')
-        .eq('household_id', householdId)
-        .in('account_id', goalIds);
-      goalTxData = data ?? [];
+      goalTxData = await selectAllTransactions<{ amount: number | string; type: string; account_id: string | null; date?: string }>(
+        supabase, 'goal account transactions', 'amount, type, account_id, date',
+        (q) => q.eq('household_id', householdId).in('account_id', goalIds)
+      );
     }
 
     const todayForGoalBalance = today;

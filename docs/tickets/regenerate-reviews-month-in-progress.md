@@ -1,6 +1,6 @@
 # Regenerate never rewrites the month-end letter
 
-**Filed** 2026-12-02. **Status:** OPEN. Product decision for Lineu.
+**Filed** 2026-12-02. **Status:** OPEN. For 2be22642's November letter Lineu chose option (b) on 2026-12-02: `scripts/2026-12-02_delete_nov_cron_letter_2be22642.sql`. The general question (a) is still open.
 
 `POST /api/regenerate-plan` reviews `businessMonth` — the month in progress —
 and writes the `(household, month, 'manual')` row. It never touches the

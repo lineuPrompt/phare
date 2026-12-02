@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { selectAllTransactions } from './selectAllRows';
 import type { TimelineTx } from './timelineHelpers';
 
 // ---------------------------------------------------------------------------
@@ -50,12 +51,10 @@ export async function markWithdrawals(
   )];
   if (peerIds.length === 0) return txs;
 
-  const { data: peers, error: peerErr } = await supabase
-    .from('transactions')
-    .select('id, account_id')
-    .eq('household_id', householdId)
-    .in('id', peerIds);
-  if (peerErr) throw new Error(`draw peers read failed: ${peerErr.message}`);
+  // Paged: a long window holds many draws. A failed read throws.
+  const peers = await selectAllTransactions<{ account_id: string | null }>(
+    supabase, 'draw peers', 'id, account_id', (q) => q.eq('household_id', householdId).in('id', peerIds)
+  );
 
   const accountIds = [...new Set((peers ?? []).map((p) => p.account_id as string | null).filter((id): id is string => !!id))];
   const { data: accounts, error: acctErr } = accountIds.length === 0

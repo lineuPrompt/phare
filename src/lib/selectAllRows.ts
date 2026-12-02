@@ -63,3 +63,43 @@ type KeysetQuery<Q> = {
 export function afterKey<Q extends KeysetQuery<Q>>(query: Q, afterId: string | null): Q {
   return (afterId === null ? query : query.gt('id', afterId)).order('id', { ascending: true }).limit(PAGE_SIZE);
 }
+
+/** The filter methods a transactions read uses; each returns the same builder. */
+export type TxQuery = {
+  eq(column: string, value: unknown): TxQuery;
+  in(column: string, values: readonly unknown[]): TxQuery;
+  gte(column: string, value: string): TxQuery;
+  gt(column: string, value: string): TxQuery;
+  lte(column: string, value: string): TxQuery;
+  lt(column: string, value: string): TxQuery;
+  order(column: string, options: { ascending: boolean }): TxQuery;
+  limit(n: number): TxQuery;
+} & PromiseLike<Page<Record<string, unknown> & { id: string }>>;
+
+type FromClient = { from(table: string): { select(columns: string, options: { count: 'exact' }): unknown } };
+
+/**
+ * EVERY multi-row `transactions` read goes through here (2026-12-02): the
+ * caller's filters, then keyset pages of PAGE_SIZE by id with an exact count.
+ * `id` is added to the columns when missing (the keyset needs it). Rows come
+ * back in id order: a caller that shows them by date sorts them itself.
+ * Pinned by transactionsReadsPaged.test.ts, which fails on any other
+ * multi-row read of the table.
+ */
+export async function selectAllTransactions<T>(
+  supabase: FromClient,
+  label: string,
+  columns: string,
+  where: (query: TxQuery) => TxQuery
+): Promise<(T & { id: string })[]> {
+  const cols = /(^|,)\s*id\s*(,|$)/.test(columns) ? columns : `id, ${columns}`;
+  const rows = await selectAllRows(label, (afterId) =>
+    afterKey(where(supabase.from('transactions').select(cols, { count: 'exact' }) as TxQuery), afterId)
+  );
+  return rows as unknown as (T & { id: string })[];
+}
+
+/** Ascending by date, then id: the order the date-ordered reads used to ask the database for. */
+export function byDateThenId<R extends { date: string; id: string }>(a: R, b: R): number {
+  return a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}

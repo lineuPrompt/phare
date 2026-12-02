@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { selectAllTransactions } from '@/lib/selectAllRows';
 import { createClient } from '@/lib/supabase-server';
 import { isCalendarDate, MANUAL_ENTRY_DESCRIPTION_MAX_CHARS, MANUAL_ENTRY_MAX_AMOUNT } from '@phare/core';
 import { lowestGoalBalance } from '@/lib/dashboardHelpers';
@@ -161,14 +162,15 @@ async function savingsFloorRefusal(
   const goalRowId = (pairRows ?? []).find((r) => r.account_id === goal.id)?.id as string | undefined;
   if (!goalRowId) return null;
 
-  const { data: rows, error: rowsErr } = await supabase
-    .from('transactions')
-    .select('id, amount, type, account_id, date')
-    .eq('household_id', householdId)
-    .eq('account_id', goal.id);
-  if (rowsErr) return lookupFailed('rows', rowsErr.message);
+  let rows: { id: string }[];
+  try {
+    rows = await selectAllTransactions(supabase, 'goal rows', 'id, amount, type, account_id, date',
+      (q) => q.eq('household_id', householdId).eq('account_id', goal.id));
+  } catch (err) {
+    return lookupFailed('rows', err instanceof Error ? err.message : String(err));
+  }
 
-  const current = (rows ?? []) as { id: string; amount: number | string; type: string; account_id: string; date: string }[];
+  const current = rows as unknown as { id: string; amount: number | string; type: string; account_id: string; date: string }[];
   const after = change.kind === 'delete'
     ? current.filter((r) => r.id !== goalRowId)
     : current.map((r) => (r.id === goalRowId ? { ...r, amount: change.signedAmount, date: change.date ?? r.date } : r));

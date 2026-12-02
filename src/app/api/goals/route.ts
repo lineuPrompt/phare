@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { selectAllTransactions, byDateThenId } from '@/lib/selectAllRows';
 import { createClient } from '@/lib/supabase-server';
 import { GOAL_ACCOUNT_TYPES, computeGoalBalance } from '@/lib/dashboardHelpers';
 import { computeDebtPayoff } from '@/lib/goalHelpers';
@@ -50,14 +51,14 @@ export async function GET() {
     type TxResult = { id: string; amount: number | string; type: string; account_id: string | null; date: string; description: string | null; is_opening_balance: boolean | null };
     let txData: TxResult[] = [];
     if (goalIds.length > 0) {
-      const { data: txResult, error: txErr } = await supabase
-        .from('transactions')
-        .select('id, amount, type, account_id, date, description, is_opening_balance')
-        .eq('household_id', householdId)
-        .in('account_id', goalIds)
-        .order('date', { ascending: false });
-      if (txErr) return readFailed('transactions', txErr);
-      txData = (txResult ?? []) as TxResult[];
+      try {
+        txData = (await selectAllTransactions<TxResult>(
+          supabase, 'goal transactions', 'id, amount, type, account_id, date, description, is_opening_balance',
+          (q) => q.eq('household_id', householdId).in('account_id', goalIds)
+        )).sort(byDateThenId).reverse(); // newest first, as before
+      } catch (err) {
+        return readFailed('transactions', { message: (err instanceof Error ? err.message : String(err)).replace(/^[\w -]+ read failed: /, '') });
+      }
     }
 
     // Each goal's active recurring transfer rule, if any (Build 4 Phase 2) —

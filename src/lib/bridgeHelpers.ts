@@ -85,6 +85,7 @@
  */
 
 import { bridgePaymentDate, statementCycleWindow } from '@phare/core';
+import { selectAllTransactions } from './selectAllRows';
 import { signedAmount } from './envelopeHelpers';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -258,17 +259,17 @@ export async function ensureBridgesForWindow(params: {
 
   // One query for every card's expense AND income (refund) rows across the
   // whole span — netting needs both sides of the ledger, not just spend.
-  const { data: spendTxns, error: spendErr } = await supabase
-    .from('transactions')
-    .select('account_id, amount, date, type')
-    .eq('household_id', householdId)
-    .in('account_id', cardIds)
-    .in('type', ['expense', 'income'])
-    .gte('date', minStart as string)
-    .lte('date', maxEnd as string);
-
-  if (spendErr) {
-    throw new Error(`ensureBridgesForWindow: failed to read card transactions — ${spendErr.message ?? spendErr}`);
+  // Every row of the span, paged: a bridge payment computed from the first
+  // 1,000 card rows would understate what chequing pays.
+  let spendTxns: { account_id: string | null; amount: number; date: string; type: string }[];
+  try {
+    spendTxns = await selectAllTransactions<{ account_id: string | null; amount: number; date: string; type: string }>(
+      supabase, 'bridge card transactions', 'account_id, amount, date, type',
+      (q) => q.eq('household_id', householdId).in('account_id', cardIds).in('type', ['expense', 'income'])
+        .gte('date', minStart as string).lte('date', maxEnd as string)
+    );
+  } catch (err) {
+    throw new Error(`ensureBridgesForWindow: failed to read card transactions — ${err instanceof Error ? err.message : String(err)}`);
   }
 
   const txnsByCard = new Map<string, { amount: number; date: string; type: string }[]>();
@@ -280,16 +281,14 @@ export async function ensureBridgesForWindow(params: {
   }
 
   // One query for every existing bridge row across all cycle months.
-  const { data: existingRows, error: existingErr } = await supabase
-    .from('transactions')
-    .select('id, bridge_source_account, bridge_source_month, amount')
-    .eq('household_id', householdId)
-    .eq('is_bridge', true)
-    .in('bridge_source_month', spendMonths)
-    .in('bridge_source_account', cardIds);
-
-  if (existingErr) {
-    throw new Error(`ensureBridgesForWindow: failed to read existing bridge rows — ${existingErr.message ?? existingErr}`);
+  let existingRows: { id: string; bridge_source_account: string | null; bridge_source_month: string; amount: number }[];
+  try {
+    existingRows = await selectAllTransactions<{ bridge_source_account: string | null; bridge_source_month: string; amount: number }>(
+      supabase, 'bridge rows', 'id, bridge_source_account, bridge_source_month, amount',
+      (q) => q.eq('household_id', householdId).eq('is_bridge', true).in('bridge_source_month', spendMonths).in('bridge_source_account', cardIds)
+    );
+  } catch (err) {
+    throw new Error(`ensureBridgesForWindow: failed to read existing bridge rows — ${err instanceof Error ? err.message : String(err)}`);
   }
 
   const existingByMonth = new Map<string, ExistingBridgeRow[]>();

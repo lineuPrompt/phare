@@ -20,6 +20,10 @@ function fakeSupabase(rows: Rows, failOn?: string) {
         select() { return api; },
         eq(field: string, value: unknown) { result = result.filter((r) => r[field] === value); return api; },
         in(field: string, values: unknown[]) { result = result.filter((r) => values.includes(r[field])); return api; },
+        // Paged reads (selectAllRows, 2026-12-02): honoured, not ignored.
+        gt(field: string, value: string) { result = result.filter((r) => String(r[field]) > value); return api; },
+        limit(n: number) { result = result.slice(0, n); return api; },
+        order(field: string) { result = [...result].sort((a, b) => (String(a[field]) < String(b[field]) ? -1 : String(a[field]) > String(b[field]) ? 1 : 0)); return api; },
         then(resolve: (v: { data: unknown; error: unknown }) => unknown) {
           return Promise.resolve(
             failOn === table ? { data: null, error: { message: 'boom' } } : { data: result, error: null }
