@@ -35,6 +35,15 @@ describe('extractDollarFigures', () => {
 });
 
 describe('checkLetterFigures', () => {
+  // 2026-12-02: the prompt writes a deficit as "$-4080.71", and a dry run of
+  // 2be22642's November letter quoted last month's "$-682.66", which its
+  // payload did not hold — and this guard could not see the "$-" form.
+  it('sees a sign written after the dollar sign: "$-682.66" is checked like "-$682.66"', () => {
+    expect(extractDollarFigures('ran $-682.66 and $-4,080.71').map((f) => f.cents)).toEqual([68266, 408071]);
+    expect(checkLetterFigures('October ran $-682.66.', { netCashFlow: -4080.71 }).offending).toEqual(['$-682.66']);
+    expect(checkLetterFigures('November ran $-4,080.71.', { netCashFlow: -4080.71 }).ok).toBe(true);
+  });
+
   const payload = { month: { income: 14580.42, expenses: 12574.17 }, goals: [{ targetAmount: 13000, requiredMonthly: 489.04 }], monthsUntilDue: 5 };
 
   it('passes figures the payload holds, written either way', () => {

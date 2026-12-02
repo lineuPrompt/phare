@@ -511,6 +511,8 @@
     "replaceCancel": "Garder l’actuel",
     "regenerateInProgress": "Un bilan est en cours de rédaction. Veuillez réessayer dans une minute.",
     "regenerateGuardFailed": "La lettre de ce mois-ci n'a pas pu être rédigée de façon fiable : rien n'a été enregistré et votre lettre précédente reste inchangée. Veuillez réessayer plus tard.",
+    "regenerateFiguresMismatch": "La lettre de ce mois-ci n'a pas été rédigée : ses chiffres ne concordaient pas avec votre tableau de bord et la page Cartes. Rien n'a été enregistré et votre lettre précédente reste inchangée. Écrivez-nous, s'il vous plaît.",
+    "regenerateFailed": "La lettre de ce mois-ci n'a pas pu être rédigée et votre lettre précédente reste inchangée. Raison : {reason}",
     "snapshotNav": {
       "prev": "Mois précédent",
       "next": "Mois suivant",

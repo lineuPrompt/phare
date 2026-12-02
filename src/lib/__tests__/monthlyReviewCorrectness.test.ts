@@ -91,6 +91,7 @@ async function run(store = seed()) {
   const { client } = makeFakeCardSupabase(store);
   await generateMonthlyReview({
     supabase: client as never,
+    lettersClient: client as never,
     householdId: HH,
     locale: 'en',
     timezone: 'America/Toronto',

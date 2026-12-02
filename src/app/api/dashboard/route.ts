@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase-server';
 import { conversationsClient } from '@/lib/conversationsClient';
-import { computeMonthTotals, computeGoalBalance, GOAL_ACCOUNT_TYPES } from '@/lib/dashboardHelpers';
+import { computeGoalBalance, GOAL_ACCOUNT_TYPES } from '@/lib/dashboardHelpers';
+import { fetchMonthLedgerRows, monthSummaryFromRows } from '@/lib/monthLedger';
 import { evaluateGoals, isDebtGoalName, computeDebtPayoff, addMonthsToMonth } from '@/lib/goalHelpers';
 import { ensureBridgesForWindow } from '@/lib/bridgeHelpers';
 import { loadEntitlement } from '@/lib/entitlementServer';
@@ -88,10 +89,6 @@ export async function GET(request: Request) {
     } else {
       actualsMonth = `${businessMonth(timezone)}-01`;
     }
-    const [ay, am] = actualsMonth.slice(0, 7).split('-').map(Number);
-    const actualsMonthEnd = am === 12
-      ? `${ay + 1}-01-01`
-      : `${ay}-${String(am + 1).padStart(2, '0')}-01`;
 
     // Plan month: the month of the most recent saved budget, when one
     // exists — used only for budget-vs-actual comparison. A household with
@@ -190,12 +187,10 @@ export async function GET(request: Request) {
         // is additive here (Visual Reports step 1) — computeMonthTotals below
         // doesn't read it; it's fetched now so a future category-actuals chart
         // can reuse this same query instead of adding a second one.
-        supabase
-          .from('transactions')
-          .select('id, amount, type, account_id, transfer_peer_id, category_id')
-          .eq('household_id', householdId)
-          .gte('date', actualsMonth)
-          .lt('date', actualsMonthEnd),
+        // EVERY row of the month (monthLedger.ts, 2026-12-02): one request was
+        // silently capped at 1,000 rows by PostgREST. The monthly review reads
+        // and checks its month figures through this same function.
+        fetchMonthLedgerRows(supabase, householdId, actualsMonth.slice(0, 7)),
 
         // Budget comparison always references the plan month. Skipped
         // entirely for snapshotOnly — nothing in that response reads it.
@@ -250,7 +245,7 @@ export async function GET(request: Request) {
       ]);
 
     // Headline totals from the actual ledger for the displayed month.
-    const rawSummary = computeMonthTotals(txResult.data ?? [], allAccounts);
+    const rawSummary = monthSummaryFromRows(txResult, allAccounts);
 
     // Attach the household's own name to each savings destination. Names live
     // here, not in dashboardHelpers — that module only ever sees ids and

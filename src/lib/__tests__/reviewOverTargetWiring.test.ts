@@ -43,6 +43,13 @@ function makeClient() {
 }
 
 const createMock = vi.fn();
+// The pre-AI payload check re-reads each card cycle; this file replaces the
+// card facts with a stub the scripted ledger does not hold, so the check is
+// stubbed to "matches" here (its own suite: reviewPayloadCheck.test.ts).
+vi.mock('@/lib/reviewPayloadCheck', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/reviewPayloadCheck')>()),
+  checkPayloadAgainstLedger: async () => [],
+}));
 vi.mock('@/lib/anthropic', () => ({
   anthropic: { messages: { create: (...a: unknown[]) => createMock(...a) } },
 }));
@@ -72,6 +79,8 @@ async function generate() {
   await generateMonthlyReview({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     supabase: client as any,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    lettersClient: client as any,
     householdId: 'hh-A',
     locale: 'en',
     timezone: 'America/Toronto',

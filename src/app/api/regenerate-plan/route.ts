@@ -44,6 +44,7 @@ import { requirePro } from '@/lib/proGate';
 import { releaseRegeneration, reserveRegeneration } from '@/lib/regenerationQuotaServer';
 import { generateMonthlyReview } from '@/lib/monthlyReviewService';
 import { LetterGuardError } from '@/lib/letterGuards';
+import { ReviewPayloadMismatchError } from '@/lib/reviewPayloadCheck';
 
 // GENERATION LIVES IN src/lib/monthlyReviewService.ts. This route keeps only
 // what depends on there being a signed-in user asking: the session, the Pro
@@ -151,6 +152,9 @@ export async function POST(request: Request) {
       timezone,
       reviewMonth,
       userId: user.id,
+      // Last month's letter is read through the service role: members have
+      // no privilege on conversations (launch plan 1.3).
+      lettersClient: letters,
     });
 
     // ── Save: ONE REFRESH PER MONTH, so this REPLACES the previous refresh ───
@@ -206,7 +210,23 @@ export async function POST(request: Request) {
         { status: 502 }
       );
     }
+    // The review's own figures disagreed with the dashboard or the Cards page,
+    // so nothing was sent to the model (reviewPayloadCheck.ts). Its own code:
+    // the page says so in the household's language.
+    if (error instanceof ReviewPayloadMismatchError) {
+      console.error('Regenerate plan — payload did not match the ledger, nothing generated:', error.message);
+      return NextResponse.json(
+        { error: error.message, code: 'review_payload_mismatch', mismatches: error.mismatches },
+        { status: 502 }
+      );
+    }
+    // Never a generic sentence over the real reason (2026-12-02): every
+    // Regenerate from 3 November failed here as "Failed to regenerate plan"
+    // while the cause was "permission denied for table conversations".
     console.error('Regenerate plan error:', error);
-    return NextResponse.json({ error: 'Failed to regenerate plan' }, { status: 500 });
+    return NextResponse.json(
+      { error: error instanceof Error ? error.message : String(error), code: 'review_failed' },
+      { status: 500 }
+    );
   }
 }

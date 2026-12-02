@@ -116,7 +116,7 @@ async function generate(planTexts: string[], reviewTexts: string[]) {
   let error: Error | null = null;
   let result: { reviewText: string; topRecommendation: string } | null = null;
   try {
-    result = await generateMonthlyReview({ supabase: fake.client as never, householdId: HH, locale: 'en', timezone: 'America/Toronto', reviewMonth: '2026-09', userId: null });
+    result = await generateMonthlyReview({ supabase: fake.client as never, lettersClient: fake.client as never, householdId: HH, locale: 'en', timezone: 'America/Toronto', reviewMonth: '2026-09', userId: null });
   } catch (e) { error = e as Error; }
   const reviewCall = createMock.mock.calls.find((c) => String(c[0].messages[0].content).includes('Their plan:\n'));
   const prompt = reviewCall ? (reviewCall[0].messages[0].content as string) : '';

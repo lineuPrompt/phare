@@ -36,6 +36,9 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { anthropic } from '@/lib/anthropic';
 import { assembleCalculatedBudget, dedupeSinkingFunds } from '@phare/core';
 import { computeMonthTotals, computeGoalBalance, GOAL_ACCOUNT_TYPES } from '@/lib/dashboardHelpers';
+import { fetchMonthLedgerRows, monthSummaryFromRows } from '@/lib/monthLedger';
+import { selectAllRows, afterKey } from '@/lib/selectAllRows';
+import { checkPayloadAgainstLedger, ReviewPayloadMismatchError } from '@/lib/reviewPayloadCheck';
 import { evaluateGoals, isDebtGoalName, computeDebtPayoff, addMonthsToMonth, monthsBetween, monthReachedByRules, GoalResult, DebtPayoffResult, type ReachRule } from '@/lib/goalHelpers';
 import { detectWindfalls, splitExtraOccurrences, oneTimeNetEffect } from '@/lib/reviewContextHelpers';
 import { loadCardCycleFacts, overTargetFromCardFacts, cardLetterFacts, type CardCycleFacts } from '@/lib/cardOverTarget';
@@ -94,6 +97,7 @@ export async function generateMonthlyReview({
   timezone,
   reviewMonth,
   userId,
+  lettersClient,
 }: {
   /**
    * A session client OR a service-role client — both are SupabaseClient, and
@@ -131,6 +135,14 @@ export async function generateMonthlyReview({
    * events.user_id already permits (ON DELETE SET NULL against auth.users).
    */
   userId: string | null;
+  /**
+   * The client that reads `conversations` (last month's letter). REQUIRED:
+   * members have no privilege on that table (launch plan 1.3, 2026-10-19), so
+   * reading it with the session client threw "permission denied" and every
+   * Regenerate since 2026-11-03 failed with a generic 500. The route passes
+   * conversationsClient(); the cron passes its admin client.
+   */
+  lettersClient: SupabaseClient;
 }): Promise<GeneratedReview> {
   const lang = locale === 'fr' ? 'French (Quebec French, natural and native)' : 'English';
 
@@ -163,13 +175,18 @@ export async function generateMonthlyReview({
     // never used by the pre-existing headline/windfall/line-aggregation
     // logic, which still relies on the query's own monthStart/monthEnd
     // range exactly as before. ──
-    const [allTxResult, acctResult, sfResult, historyResult] = await Promise.all([
-      supabase
-        .from('transactions')
-        .select('id, amount, type, description, account_id, recurring_item_id, transfer_peer_id, category_id, is_bridge, date')
-        .eq('household_id', householdId)
-        .gte('date', monthStart)
-        .lt('date', monthEnd),
+    // EVERY ROW (2026-12-02): each transactions read is paged (selectAllRows).
+    // One request is capped at 1,000 rows by PostgREST without a word, and
+    // 2be22642's November window held 1,104: the letter's card cycles were
+    // built from the first 1,000. The month's own rows come from the same
+    // function the dashboard reads them with (monthLedger.ts).
+    type HistoryRow = {
+      id: string; amount: number | string; type: string; account_id: string | null; date: string;
+      recurring_item_id: string | null; installment_label: string | null; recurrence_id: string | null;
+      description: string | null; category_id: string | null; is_bridge: boolean | null;
+    };
+    const [allTxns, acctResult, sfResult, historyRows] = await Promise.all([
+      fetchMonthLedgerRows(supabase, householdId, reviewMonthLabel),
 
       supabase
         .from('accounts')
@@ -184,42 +201,31 @@ export async function generateMonthlyReview({
 
       // Coaching Layer (2026-07-25): one wide window covering the 3 complete
       // calendar months before this one (typical-surplus history) through 12
-      // months ahead (real materialized future rows — same horizon
-      // convention as the dashboard's month nav — long enough to find any
-      // already-materialized installment series' real final row). Kept as
-      // its own query rather than widening the query above so the existing
-      // headline/windfall/line-aggregation logic above is untouched — it
-      // still sees exactly the current month, nothing more. category_id/
-      // is_bridge (2026-07-31) are additive: the card-envelope over-target
-      // check below needs this same wide range (a live statement cycle can
-      // extend a few days into the adjacent calendar month) but couldn't
-      // reuse allTxns without widening ITS scope too — see the comment
-      // right above this one, which still applies unchanged.
-      supabase
-        .from('transactions')
-        .select('amount, type, account_id, date, recurring_item_id, installment_label, recurrence_id, description, category_id, is_bridge')
-        .eq('household_id', householdId)
-        .gte('date', `${addMonthsToMonth(monthStart.slice(0, 7), -3)}-01`)
-        .lt('date', `${addMonthsToMonth(monthStart.slice(0, 7), 12)}-01`),
+      // months ahead (real materialized future rows), long enough to find any
+      // installment series' final row. The card cycles are read from it too:
+      // a statement cycle can start in the month before the one it closes in.
+      selectAllRows<HistoryRow>('review history transactions', (afterId) =>
+        afterKey(
+          supabase
+            .from('transactions')
+            .select('id, amount, type, account_id, date, recurring_item_id, installment_label, recurrence_id, description, category_id, is_bridge', { count: 'exact' })
+            .eq('household_id', householdId)
+            .gte('date', `${addMonthsToMonth(monthStart.slice(0, 7), -3)}-01`)
+            .lt('date', `${addMonthsToMonth(monthStart.slice(0, 7), 12)}-01`),
+          afterId
+        )
+      ),
     ]);
 
-    const allTxns = allTxResult.data ?? [];
+    // A failed read is never an empty household.
+    if (acctResult.error) throw new Error(`accounts read failed: ${acctResult.error.message}`);
+    if (sfResult.error) throw new Error(`sinking_funds read failed: ${sfResult.error.message}`);
     const accounts = acctResult.data ?? [];
     const sinkingFunds = sfResult.data ?? [];
-    const historyRows = historyResult.data ?? [];
 
     // ── One call for all buckets (same function as Expenses page) ───────────
     const { totalIncome: incomeTotal, totalExpenses: expenseTotal, totalSavings, totalDebtPayments, totalBorrowed, totalWithdrawn, netCashFlow, savingsByDestination } =
-      computeMonthTotals(
-        allTxns.map((tx) => ({
-          id: tx.id,
-          amount: Number(tx.amount),
-          type: tx.type,
-          account_id: tx.account_id,
-          transfer_peer_id: tx.transfer_peer_id ?? null,
-        })),
-        accounts,
-      );
+      monthSummaryFromRows(allTxns, accounts);
 
     const chequingIds = new Set(
       accounts.filter((a) => a.type === 'chequing').map((a) => a.id),
@@ -241,15 +247,19 @@ export async function generateMonthlyReview({
     // for the sinkingFunds section below.
     const fundAccountIds = accounts.filter((a) => a.is_sinking_fund).map((a) => a.id);
     const goalIds = [...goalAccountList.map((a) => a.id), ...fundAccountIds];
-    let goalTxData: { amount: number | string; type: string; account_id: string | null; date?: string; is_opening_balance?: boolean | null }[] = [];
-    if (goalIds.length > 0) {
-      const { data } = await supabase
-        .from('transactions')
-        .select('amount, type, account_id, date, is_opening_balance')
-        .eq('household_id', householdId)
-        .in('account_id', goalIds);
-      goalTxData = data ?? [];
-    }
+    type GoalTx = { id: string; amount: number | string; type: string; account_id: string | null; date?: string; is_opening_balance?: boolean | null };
+    const goalTxData: GoalTx[] = goalIds.length === 0
+      ? []
+      : await selectAllRows<GoalTx>('goal account transactions', (afterId) =>
+          afterKey(
+            supabase
+              .from('transactions')
+              .select('id, amount, type, account_id, date, is_opening_balance', { count: 'exact' })
+              .eq('household_id', householdId)
+              .in('account_id', goalIds),
+            afterId
+          )
+        );
     const today = businessToday(timezone);
     const rawGoals = goalAccountList.map((a) => ({
       accountId: a.id as string,
@@ -786,6 +796,22 @@ export async function generateMonthlyReview({
         locale
       );
 
+    // ── The month, as the letter and the check below both see it ────────────
+    const monthFacts = {
+      income: incomeTotal,
+      expenses: expenseTotal,
+      savings: totalSavings,
+      debtPayments: totalDebtPayments,
+      borrowed: totalBorrowed,
+      // Money the household took back out of its own savings (2026-10-27) —
+      // excluded from netCashFlow like borrowed, but never debt.
+      withdrawn: totalWithdrawn,
+      netCashFlow,
+      result: netCashFlow >= 0 ? ('surplus' as const) : ('deficit' as const),
+    };
+    // Each card's reviewed cycle as the letter receives it.
+    const cardLetters = cardFacts.map((c) => cardLetterFacts(c, locale));
+
     // THE TOP RECOMMENDATION'S MONEY (2026-10-13). Checked on the final text,
     // after code has put in the debt's real payment and reframed borrowed
     // cash — those two figures are code's, so they are allowed alongside the
@@ -804,18 +830,67 @@ export async function generateMonthlyReview({
       ...(computedDebtPayoff ? [computedDebtPayoff.monthlyPayment] : []),
       ...(totalBorrowed > 0 ? [totalBorrowed] : []),
     ];
-    const checkTopRecommendation = (text: string) => ({
+    // A TEMPLATE TOKEN WITH NO DEBT TO FILL IT IS A FAILED DRAFT (2026-12-02).
+    // With no debt payoff, enforceDebtFigureInTopRecommendation replaces a
+    // draft holding "{{DEBT_PAYMENT}}" with "This month's recommendation
+    // couldn't be generated safely", and that sentence has no figure, so it
+    // PASSED the check below and was saved: 2be22642's December 1 letter. The
+    // draft is now refused like any other, retried once, and replaced by
+    // code's own sentence (buildFallbackTopRecommendation) if it fails again.
+    const checkTopRecommendation = (draft: string, text: string) => ({
       figures: checkTopRecommendationFigures(text, topRecommendationAllowed).offending,
       framing: findExpenseMisframing(text, extraIncome, extraExpenses),
+      // Any token left in the final text, or one code had to discard with no
+      // debt payoff to fill it.
+      token: containsUnsubstitutedToken(text) || (!computedDebtPayoff && containsUnsubstitutedToken(draft)),
     });
+    const topRecFailed = (c: ReturnType<typeof checkTopRecommendation>) =>
+      c.figures.length > 0 || c.framing.length > 0 || c.token;
+
+    // ── THE PAYLOAD AGAINST THE LEDGER, BEFORE ANY AI CALL (2026-12-02) ─────
+    // The month figures must equal the dashboard's summary for this month and
+    // each card's cycle figures GET /api/cards/overview's, to the cent, both
+    // read again through the functions those routes use (reviewPayloadCheck.ts).
+    // Otherwise nothing is sent to the model and no letter is written.
+    const payloadMismatches = await checkPayloadAgainstLedger({
+      supabase,
+      householdId,
+      month: reviewMonthLabel,
+      today,
+      accounts,
+      monthFigures: monthFacts,
+      cards: cardFacts.map((c, i) => ({
+        cardId: c.cardId,
+        cardName: c.cardName,
+        closeDay: (cardAccounts.find((a) => a.id === c.cardId)?.statement_close_day ?? null) as number | null,
+        cycleMonth: c.cycleMonth,
+        goal: cardLetters[i].goal,
+        spent: cardLetters[i].spent,
+        previousCycleSpent: cardLetters[i].previousCycleSpent,
+        overGoalBy: cardLetters[i].overGoalBy,
+        // The per-category figures the coaching source and topOverspends come from.
+        categories: c.categories.map((cat) => ({ categoryId: cat.categoryId, name: cat.name, actual: cat.actual, previousActual: cat.previousActual })),
+      })),
+    });
+    if (payloadMismatches.length > 0) {
+      await logEvent(householdId, userId, 'review_guard_failed', {
+        month: reviewMonthLabel,
+        kind: 'payload_mismatch',
+        mismatches: payloadMismatches,
+      });
+      throw new ReviewPayloadMismatchError(payloadMismatches);
+    }
+
     let aiPart = await generatePlan();
     let topRecommendationText = finalTopRecommendation(aiPart);
-    const firstTopRec = checkTopRecommendation(topRecommendationText);
-    if (firstTopRec.figures.length > 0 || firstTopRec.framing.length > 0) {
+    const firstDraft = aiPart.topRecommendation ?? '';
+    const firstTopRec = checkTopRecommendation(firstDraft, topRecommendationText);
+    if (topRecFailed(firstTopRec)) {
       aiPart = await generatePlan();
       topRecommendationText = finalTopRecommendation(aiPart);
-      const retryTopRec = checkTopRecommendation(topRecommendationText);
-      if (retryTopRec.figures.length > 0 || retryTopRec.framing.length > 0) {
+      const retryDraft = aiPart.topRecommendation ?? '';
+      const retryTopRec = checkTopRecommendation(retryDraft, topRecommendationText);
+      if (topRecFailed(retryTopRec)) {
         await logEvent(householdId, userId, 'review_guard_failed', {
           month: reviewMonthLabel,
           kind: 'top_recommendation',
@@ -823,7 +898,10 @@ export async function generateMonthlyReview({
           figures: retryTopRec.figures,
           names: [],
           framing: retryTopRec.framing,
+          token: retryTopRec.token,
           firstAttempt: firstTopRec,
+          // Both drafts, as the model wrote them, so a refusal can be read.
+          drafts: [firstDraft, retryDraft],
         });
         topRecommendationText = buildFallbackTopRecommendation({
           reviewMonthName,
@@ -838,7 +916,10 @@ export async function generateMonthlyReview({
         triggeredBy: [
           ...(firstTopRec.figures.length > 0 ? ['figures'] : []),
           ...(firstTopRec.framing.length > 0 ? ['framing'] : []),
+          ...(firstTopRec.token ? ['token'] : []),
         ],
+        firstAttempt: firstTopRec,
+        drafts: [firstDraft],
         outcome: 'retry_passed',
       });
     }
@@ -907,18 +988,6 @@ export async function generateMonthlyReview({
 
     // ── The month, where its savings went, and the month before ─────────────
     const accountNameById = new Map(accounts.map((a) => [a.id as string, a.name as string]));
-    const monthFacts = {
-      income: incomeTotal,
-      expenses: expenseTotal,
-      savings: totalSavings,
-      debtPayments: totalDebtPayments,
-      borrowed: totalBorrowed,
-      // Money the household took back out of its own savings (2026-10-27) —
-      // excluded from netCashFlow like borrowed, but never debt.
-      withdrawn: totalWithdrawn,
-      netCashFlow,
-      result: netCashFlow >= 0 ? ('surplus' as const) : ('deficit' as const),
-    };
     // computeMonthTotals' own partition of the savings figure, named. A null
     // name is a destination that can no longer be named ("Other").
     const savingsLines = savingsByDestination.map((line) => ({
@@ -961,7 +1030,7 @@ export async function generateMonthlyReview({
         })
       : null;
 
-    const cards = cardFacts.map((c) => cardLetterFacts(c, locale));
+    const cards = cardLetters;
 
     // ── What changed, over real months (2026-11-03, reviewTrends.ts) ─────────
     // The month before was the letter's only comparison, on two totals, so
@@ -980,15 +1049,19 @@ export async function generateMonthlyReview({
     const trendMonths = [3, 2, 1, 0].map((n) => namedMonth(addMonthsToMonth(reviewMonthLabel, -n)));
     // From a month earlier than the first one shown: a card's statement cycle
     // starts in the month before the one it closes in.
-    const { data: trendRows, error: trendErr } = await supabase
-      .from('transactions')
-      .select('account_id, amount, type, date, category_id, is_bridge')
-      .eq('household_id', householdId)
-      .gte('date', `${addMonthsToMonth(reviewMonthLabel, -4)}-01`)
-      .lt('date', monthEnd);
-    if (trendErr) throw new Error(`transactions read failed: ${trendErr.message}`);
+    const trendRows = await selectAllRows<TrendTx & { id: string }>('trend transactions', (afterId) =>
+      afterKey(
+        supabase
+          .from('transactions')
+          .select('id, account_id, amount, type, date, category_id, is_bridge', { count: 'exact' })
+          .eq('household_id', householdId)
+          .gte('date', `${addMonthsToMonth(reviewMonthLabel, -4)}-01`)
+          .lt('date', monthEnd),
+        afterId
+      )
+    );
     const categoryTrendFacts = categoryTrends({
-      rows: (trendRows ?? []) as TrendTx[],
+      rows: trendRows,
       chequingIds: [...chequingIds] as string[],
       cards: cardAccounts.map((a) => ({ id: a.id as string, closeDay: (a.statement_close_day ?? null) as number | null })),
       categoryNames: new Map(
@@ -1008,7 +1081,7 @@ export async function generateMonthlyReview({
       .map((a) => balanceProgress({ rows: goalTxData, ...a, months: trendMonths, today }))
       .filter((p): p is BalanceProgress => p !== null);
     const previousMonthLabel = addMonthsToMonth(reviewMonthLabel, -1);
-    const { data: previousLetters, error: previousLetterErr } = await supabase
+    const { data: previousLetters, error: previousLetterErr } = await lettersClient
       .from('conversations')
       .select('generated_by, created_at, messages')
       .eq('household_id', householdId)

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { selectAllRows, afterKey } from './selectAllRows';
 import { buildMonthView } from '@phare/core';
 import { ensureBridgesForWindow } from './bridgeHelpers';
 import { addMonthsToMonth } from './goalHelpers';
@@ -84,19 +85,25 @@ export async function loadMonthAhead(params: {
     spendMonths: [addMonthsToMonth(month, -1)],
   });
 
-  const { data: rawTxns, error: txErr } = await supabase
-    .from('transactions')
-    .select(TRANSACTION_COLUMNS)
-    .eq('household_id', householdId)
-    .eq('account_id', chequingId)
-    .gte('date', anchors[0].date)
-    .lte('date', windowEnd)
-    .order('date', { ascending: true });
-  if (txErr) throw new Error(`transactions read failed: ${txErr.message}`);
+  // Every row since the anchor, paged (selectAllRows, 2026-12-02): this range
+  // grows by a month of chequing rows each month, and one request stops at
+  // 1,000 rows without saying so.
+  const rawTxns = await selectAllRows<Record<string, unknown> & { id: string }>('month-ahead transactions', (afterId) =>
+    afterKey(
+      supabase
+        .from('transactions')
+        .select(TRANSACTION_COLUMNS, { count: 'exact' })
+        .eq('household_id', householdId)
+        .eq('account_id', chequingId)
+        .gte('date', anchors[0].date)
+        .lte('date', windowEnd),
+      afterId
+    )
+  );
 
   const result = buildCashTimeline({
     anchors,
-    transactions: toTimelineTxs((rawTxns ?? []) as unknown as Record<string, unknown>[]),
+    transactions: toTimelineTxs(rawTxns),
     windowStart,
     windowEnd,
     today,
@@ -107,7 +114,7 @@ export async function loadMonthAhead(params: {
   if (!view) return null;
 
   const firstBelow = result.days.find((d) => d.date.startsWith(month) && d.endOfDayBalance < 0);
-  const largestBillsBeforeLowest = ((rawTxns ?? []) as unknown as { description: string | null; amount: number | string; type: string; date: string }[])
+  const largestBillsBeforeLowest = (rawTxns as unknown as { description: string | null; amount: number | string; type: string; date: string }[])
     .filter((t) => t.type === 'expense' && t.date >= windowStart && t.date <= view.lowest.date && t.description)
     .map((t) => ({ description: t.description as string, amount: Number(t.amount), date: t.date }))
     .sort((a, b) => b.amount - a.amount || a.date.localeCompare(b.date))

@@ -36,9 +36,12 @@ export type DollarFigure = { raw: string; cents: number; hasCents: boolean };
 const DIGITS_EN = String.raw`\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?`;
 const DIGITS_FR = String.raw`\d{1,3}(?:[ \u00A0\u202F]\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?`;
 
-// "$1,234.56", "$ 1234", "-$12.50", "−$12.50" — the sign is ignored (a balance
-// of −115.34 may be written "$115.34 below zero").
-const EN_FIGURE = new RegExp(String.raw`[-−]?\$\s?(${DIGITS_EN})(?![\d.,]*\d|\s?[kKmM]\b)`, 'g');
+// "$1,234.56", "$ 1234", "-$12.50", "−$12.50", "$-12.50" — the sign is ignored
+// (a balance of −115.34 may be written "$115.34 below zero"). "$-682.66" was
+// invisible to this guard until 2026-12-02: the plan prompt itself writes a
+// deficit that way, and a dry run of 2be22642's November letter quoted
+// "$-682.66", a figure its payload did not hold, unchecked.
+const EN_FIGURE = new RegExp(String.raw`[-−]?\$\s?[-−]?(${DIGITS_EN})(?![\d.,]*\d|\s?[kKmM]\b)`, 'g');
 // "1 234,56 $" with U+00A0, U+202F or a plain space, as fr-CA writes it.
 const FR_FIGURE = new RegExp(String.raw`(?<![\d,.])(${DIGITS_FR})[ \u00A0\u202F]?\$`, 'g');
 // A figure written with a word instead of a sign.

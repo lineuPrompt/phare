@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase-server';
-import { totalSpendForCard, envelopeStatus, cycleState, EnvTx } from '@/lib/envelopeHelpers';
-import { businessToday, statementCycleWindow } from '@phare/core';
+import { envelopeStatus } from '@/lib/envelopeHelpers';
+import { businessToday } from '@phare/core';
 import { getHouseholdTimezone } from '@/lib/householdTimezone';
-import { fetchCardPlanForMonth } from '@/lib/cardPlanServer';
+import { loadCardCycleSummary } from '@/lib/monthLedger';
 
 // GET /api/cards/overview?month=YYYY-MM
 // The missing third question: which card has room, without opening any
@@ -51,21 +51,15 @@ export async function GET(request: Request) {
 
     const rows = await Promise.all(
       cardList.map(async (card) => {
-        const closeDay = (card.statement_close_day as number | null) ?? null;
-        const cycleWindow = statementCycleWindow(monthParam, closeDay);
-        const closed = cycleState(monthParam, closeDay, today) === 'closed';
-
-        const [{ goal }, { data: txns }] = await Promise.all([
-          fetchCardPlanForMonth(supabase, householdId, card.id, monthParam, closed),
-          supabase
-            .from('transactions')
-            .select('account_id, amount, category_id, type, date, is_bridge')
-            .eq('household_id', householdId)
-            .eq('account_id', card.id)
-            .gte('date', cycleWindow.start)
-            .lte('date', cycleWindow.end),
-        ]);
-        const spent = totalSpendForCard((txns ?? []) as EnvTx[], card.id, monthParam, closeDay);
+        // The one shared read (monthLedger.ts): the monthly review checks its
+        // card figures against this same function before any letter is written.
+        const { goal, spent } = await loadCardCycleSummary(
+          supabase,
+          householdId,
+          { id: card.id as string, statement_close_day: (card.statement_close_day as number | null) ?? null },
+          monthParam,
+          today
+        );
 
         return {
           id: card.id,

@@ -25,6 +25,7 @@ let insertPayloads: Record<string, unknown>[] = [];
 let deleteError: unknown = null;
 let generateThrows = false;
 let guardFails = false;
+let payloadMismatch = false;
 let ops: string[] = [];
 /** The household's local date, as businessToday would return it. */
 let today = '2026-09-01';
@@ -106,6 +107,10 @@ vi.mock('@/lib/monthlyReviewService', () => ({
     ops.push('generate');
     onGenerate?.();
     if (generateThrows) throw new Error('anthropic down');
+    if (payloadMismatch) {
+      const { ReviewPayloadMismatchError } = await import('@/lib/reviewPayloadCheck');
+      throw new ReviewPayloadMismatchError([{ field: 'cards[Visa Avion].spent', payload: 2368, ledger: 3518.37 }]);
+    }
     if (guardFails) {
       // From the module the route itself loads, so instanceof holds.
       const { LetterGuardError } = await import('@/lib/letterGuards');
@@ -130,6 +135,7 @@ describe('monthly review cron', () => {
     deleteError = null;
     generateThrows = false;
     guardFails = false;
+    payloadMismatch = false;
     today = '2026-09-01';
     onGenerate = null;
     topUpThrowsFor = null;
@@ -311,6 +317,14 @@ describe('monthly review cron', () => {
 
     expect(deletedClaimIds).toContain('claim-1');
     expect(json.outcomes[0]).toMatchObject({ status: 'failed', reason: 'guard_failed' });
+  });
+
+  it('a payload that disagreed with the ledger releases the claim and is reported as payload_mismatch (2026-12-02)', async () => {
+    payloadMismatch = true;
+    const json = await (await runCron()).json();
+
+    expect(deletedClaimIds).toContain('claim-1');
+    expect(json.outcomes[0]).toMatchObject({ status: 'failed', reason: 'payload_mismatch' });
   });
 
   it('reports claim_stuck when the release ITSELF fails', async () => {

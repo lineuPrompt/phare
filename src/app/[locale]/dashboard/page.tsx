@@ -254,7 +254,15 @@ export default function DashboardPage() {
           setRegenerateError(t('regenerateGuardFailed'));
           return;
         }
-        throw new Error(err.error || 'Regeneration failed');
+        // The review's figures disagreed with the dashboard or the Cards
+        // page, so nothing was generated (2026-12-02).
+        if (res.status === 502 && err.code === 'review_payload_mismatch') {
+          setRegenerateError(t('regenerateFiguresMismatch'));
+          return;
+        }
+        // Anything else: the server's own reason, never a generic sentence.
+        setRegenerateError(t('regenerateFailed', { reason: err.error || `HTTP ${res.status}` }));
+        return;
       }
       // Reload dashboard so the new review + top recommendation appear.
       loadDashboard(displayMonth);

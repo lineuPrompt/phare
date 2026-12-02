@@ -18,6 +18,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // covered exhaustively in coachingHelpers.test.ts / topRecommendationHelpers.test.ts.
 
 const containsIllustrativeTokenLeakMock = vi.fn();
+// The pre-AI payload check re-reads the month and each card cycle
+// (reviewPayloadCheck.ts). This file's scripted mock answers a fixed sequence
+// of reads, so the check is stubbed here to "matches"; it has its own suite
+// (reviewPayloadCheck.test.ts) over a fake that really filters.
+vi.mock('@/lib/reviewPayloadCheck', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/reviewPayloadCheck')>()),
+  checkPayloadAgainstLedger: async () => [],
+}));
+
 vi.mock('@/lib/coachingHelpers', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/coachingHelpers')>();
   containsIllustrativeTokenLeakMock.mockImplementation(actual.containsIllustrativeTokenLeak);
@@ -102,7 +111,7 @@ function makeSupabaseMock(script: Record<string, Resolution[]>) {
       // The letter's trend reads (2026-11-03): answered empty and outside
       // the script, so each fixture's call order stays what it tests.
       select: (...args: unknown[]) =>
-        ['account_id, amount, type, date, category_id, is_bridge', 'generated_by, created_at, messages'].includes(args[0] as string)
+        ['id, account_id, amount, type, date, category_id, is_bridge', 'generated_by, created_at, messages'].includes(args[0] as string)
           ? makeResultChain({ data: [], error: null })
           : entry(table),
       insert: (..._args: unknown[]) => entry(table),

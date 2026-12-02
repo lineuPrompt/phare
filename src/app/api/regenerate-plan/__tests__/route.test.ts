@@ -41,7 +41,7 @@ function makeResultChain(resolution: Resolution) {
 
 type Call = { table: string; method: string; args: unknown[] };
 
-const TREND_READS = ['account_id, amount, type, date, category_id, is_bridge', 'generated_by, created_at, messages'];
+const TREND_READS = ['id, account_id, amount, type, date, category_id, is_bridge', 'generated_by, created_at, messages'];
 
 function makeSupabaseMock(script: Record<string, Resolution[]>) {
   const cursors: Record<string, number> = {};
@@ -88,6 +88,16 @@ function makeSupabaseMock(script: Record<string, Resolution[]>) {
 
   return { client, calls };
 }
+
+// The pre-AI payload check re-reads the month and each card cycle
+// (reviewPayloadCheck.ts). This file's scripted mock answers a fixed sequence
+// of reads, so the check is stubbed here to "matches"; it has its own suite
+// (reviewPayloadCheck.test.ts) over a fake that really filters.
+const payloadCheck = vi.hoisted(() => ({ mismatches: [] as { field: string; payload: number | null; ledger: number | null }[] }));
+vi.mock('@/lib/reviewPayloadCheck', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/reviewPayloadCheck')>()),
+  checkPayloadAgainstLedger: async () => payloadCheck.mismatches,
+}));
 
 vi.mock('@/lib/supabase-server', () => ({
   createClient: vi.fn(),
@@ -742,9 +752,11 @@ describe('POST /api/regenerate-plan — persistence', () => {
       { error: null },
     ]);
     expect(res.status).toBe(200);
-    // The in-progress check and the save, both through the service role
-    // (launch plan 1.3).
-    expect(conversationsClientTables).toEqual(['conversations', 'conversations']);
+    // The in-progress check, last month's letter (read by the service), and
+    // the save — all three through the service role (launch plan 1.3). The
+    // middle one went through the member's session until 2026-12-02 and
+    // failed every Regenerate with "permission denied".
+    expect(conversationsClientTables).toEqual(['conversations', 'conversations', 'conversations']);
   });
 
   it('surfaces a save failure instead of reporting success', async () => {
@@ -1590,6 +1602,60 @@ describe('POST /api/regenerate-plan — names guard: only cards and categories t
     expect(res.status).toBe(200);
     expect(createMock).toHaveBeenCalledTimes(2);
     expect(json.reviewText).toBe('A fine month overall, nothing to flag.');
+  });
+});
+
+// REGENERATE NEVER FAILS SILENTLY OR GENERICALLY (2026-12-02). From 3 November
+// every Regenerate answered "Failed to regenerate plan" while the real cause
+// was "permission denied for table conversations".
+describe('POST /api/regenerate-plan — failures say why', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    createMock.mockReset();
+    payloadCheck.mismatches = [];
+  });
+  afterEach(() => { payloadCheck.mismatches = []; });
+
+  const fixture = {
+    users: [{ data: { household_id: 'hh1' }, error: null }],
+    households: [
+      { data: { subscription_status: 'active', subscription_current_period_end: '2099-01-01T00:00:00Z', comp_until: null }, error: null },
+      { data: { timezone: 'America/Toronto' }, error: null },
+    ],
+    transactions: [{ data: [], error: null }, { data: [], error: null }],
+    accounts: [{ data: [{ id: 'chq-1', name: 'Chequing', type: 'chequing', goal_target: null, goal_target_date: null }], error: null }],
+    sinking_funds: [{ data: [], error: null }],
+    recurring_items: [{ data: [], error: null }, { data: [], error: null }],
+    categories: [{ data: [], error: null }],
+    conversations: [{ error: null }],
+  };
+
+  async function post() {
+    const { client, calls } = makeSupabaseMock(fixture as never);
+    const { createClient } = await import('@/lib/supabase-server');
+    (createClient as ReturnType<typeof vi.fn>).mockResolvedValue(client);
+    const { POST } = await import('../route');
+    const res = await POST(new Request('http://localhost/api/regenerate-plan', { method: 'POST', body: JSON.stringify({ locale: 'en' }) }));
+    return { res, json: await res.json(), calls };
+  }
+
+  it('a payload that disagrees with the ledger: 502 review_payload_mismatch with both values, no AI call, nothing saved', async () => {
+    payloadCheck.mismatches = [{ field: 'month.income', payload: 12000, ledger: 12527.44 }];
+    const { res, json, calls } = await post();
+    expect(res.status).toBe(502);
+    expect(json.code).toBe('review_payload_mismatch');
+    expect(json.mismatches).toEqual([{ field: 'month.income', payload: 12000, ledger: 12527.44 }]);
+    expect(json.error).toContain('month.income: review 12000, ledger 12527.44');
+    expect(createMock).not.toHaveBeenCalled();
+    expect(calls.some((c) => c.table === 'conversations' && c.method === 'upsert')).toBe(false);
+  });
+
+  it('any other failure answers with the real reason, never "Failed to regenerate plan"', async () => {
+    createMock.mockRejectedValueOnce(new Error('529 overloaded_error'));
+    const { res, json } = await post();
+    expect(res.status).toBe(500);
+    expect(json.code).toBe('review_failed');
+    expect(json.error).toBe('529 overloaded_error');
   });
 });
 

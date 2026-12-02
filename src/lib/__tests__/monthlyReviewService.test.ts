@@ -108,6 +108,8 @@ async function generate(overrides: Record<string, unknown> = {}) {
     // The mock is a structural stand-in for SupabaseClient, not an instance.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     supabase: client as any,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    lettersClient: client as any,
     householdId: 'hh-A',
     locale: 'en',
     timezone: 'America/Toronto',

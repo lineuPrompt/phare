@@ -126,7 +126,7 @@ async function generate(reviewMonth = '2026-09', reviewText = 'September was ste
   let result: { reviewText: string } | null = null;
   try {
     result = await generateMonthlyReview({
-      supabase: fake.client as never, householdId: HH, locale: 'en', timezone: 'America/Toronto', reviewMonth, userId: 'user-1',
+      supabase: fake.client as never, lettersClient: fake.client as never, householdId: HH, locale: 'en', timezone: 'America/Toronto', reviewMonth, userId: 'user-1',
     });
   } catch (e) { error = e; }
   const prompt = createMock.mock.calls[1][0].messages[0].content as string;
@@ -139,6 +139,12 @@ async function cardsRoute() {
   const { createClient } = await import('@/lib/supabase-server');
   (createClient as ReturnType<typeof vi.fn>).mockResolvedValue(client);
   return client;
+}
+
+
+/** The same fake for the ledger and for last month's letter. */
+function bothClients(client: unknown) {
+  return { supabase: client as never, lettersClient: client as never };
 }
 
 describe('monthly review — Part B substance', () => {
@@ -259,7 +265,7 @@ describe('monthly review — Part B substance', () => {
       const store = seed();
       store.account_balance_anchors = [];
       const fake = makeFakeCardSupabase(store);
-      await generateMonthlyReview({ supabase: fake.client as never, householdId: HH, locale: 'en', timezone: 'America/Toronto', reviewMonth: '2026-09', userId: 'user-1' });
+      await generateMonthlyReview({ supabase: fake.client as never, lettersClient: fake.client as never, householdId: HH, locale: 'en', timezone: 'America/Toronto', reviewMonth: '2026-09', userId: 'user-1' });
       const prompt = createMock.mock.calls[1][0].messages[0].content as string;
       expect(prompt).toContain('"monthAhead":null');
       expect(fake.writes.filter((w) => w.table === 'transactions')).toEqual([]);
@@ -302,7 +308,7 @@ describe('monthly review — Part B substance', () => {
         { household_id: 'other', type: 'monthly_review', review_month: '2026-08', generated_by: 'cron', created_at: '2026-09-02',
           messages: [{ type: 'top_recommendation', content: 'Not this household.' }] },
       ];
-      await generateMonthlyReview({ supabase: makeFakeCardSupabase(store).client as never, householdId: HH, locale: 'en', timezone: 'America/Toronto', reviewMonth: '2026-09', userId: 'user-1' });
+      await generateMonthlyReview({ ...bothClients(makeFakeCardSupabase(store).client), householdId: HH, locale: 'en', timezone: 'America/Toronto', reviewMonth: '2026-09', userId: 'user-1' });
       const prompt = createMock.mock.calls[1][0].messages[0].content as string;
       const payload = JSON.parse(prompt.slice(prompt.indexOf('Their plan:\n') + 12, prompt.indexOf('\n\nWrite ')));
       expect(payload.previousRecommendation).toEqual({ month: 'August 2026', text: 'Put $258.85 toward Property tax.', figures: [258.85] });
@@ -342,7 +348,7 @@ describe('monthly review — Part B substance', () => {
       const { generateMonthlyReview } = await import('@/lib/monthlyReviewService');
       const store = seed();
       store.recurring_items = store.recurring_items.filter((r) => r.id !== 'r-travel');
-      await generateMonthlyReview({ supabase: makeFakeCardSupabase(store).client as never, householdId: HH, locale: 'en', timezone: 'America/Toronto', reviewMonth: '2026-09', userId: 'user-1' });
+      await generateMonthlyReview({ ...bothClients(makeFakeCardSupabase(store).client), householdId: HH, locale: 'en', timezone: 'America/Toronto', reviewMonth: '2026-09', userId: 'user-1' });
       const prompt = createMock.mock.calls[1][0].messages[0].content as string;
       const payload = JSON.parse(prompt.slice(prompt.indexOf('Their plan:\n') + 12, prompt.indexOf('\n\nWrite ')));
       expect(payload.goals[0]).not.toHaveProperty('reachedAtActualContribution');

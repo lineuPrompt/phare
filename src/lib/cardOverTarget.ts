@@ -121,7 +121,7 @@ function round2(n: number): number {
 }
 
 /** How far past an amount a spend is, by the Cards page's own rule; null when it is not over. */
-function overBy(plan: number | null, actual: number): number | null {
+export function overBy(plan: number | null, actual: number): number | null {
   if (plan === null || envelopeStatus(plan, actual) !== 'over') return null;
   return round2(-envelopeRemaining(plan, actual));
 }

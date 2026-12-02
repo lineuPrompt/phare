@@ -18,7 +18,10 @@ export type Write = { op: 'upsert' | 'insert' | 'delete' | 'update'; table: stri
 
 type Filter = (r: Row) => boolean;
 
-export function makeFakeCardSupabase(seed: Record<string, Row[]>, opts: { userId?: string; failTables?: string[]; failDeleteTables?: string[] } = {}) {
+// maxRows: PostgREST's per-request cap (1,000 on Supabase), applied the way
+// PostgREST applies it — silently, after the filters and the range. Off unless
+// a test asks for it (2026-12-02).
+export function makeFakeCardSupabase(seed: Record<string, Row[]>, opts: { userId?: string; failTables?: string[]; failDeleteTables?: string[]; maxRows?: number } = {}) {
   const store: Record<string, Row[]> = {};
   for (const [table, rows] of Object.entries(seed)) store[table] = rows.map((r) => ({ ...r }));
   const writes: Write[] = [];
@@ -29,7 +32,7 @@ export function makeFakeCardSupabase(seed: Record<string, Row[]>, opts: { userId
     return (store[table] ??= []);
   }
 
-  function selectChain(table: string, columns?: string) {
+  function selectChain(table: string, columns?: string, selectOpts?: { count?: string }) {
     const filters: Filter[] = [];
     // A plain column list on transactions is honoured, as the database would:
     // a fixture field the route does not select must not reach it. (Embedded
@@ -39,9 +42,12 @@ export function makeFakeCardSupabase(seed: Record<string, Row[]>, opts: { userId
       : null;
     let orderBy: { field: string; ascending: boolean } | null = null;
     let limitN: number | null = null;
+    let rangeFrom: number | null = null;
+    let rangeTo: number | null = null;
 
+    const matching = (): Row[] => rowsOf(table).filter((r) => filters.every((f) => f(r)));
     const run = (): Row[] => {
-      let result = rowsOf(table).filter((r) => filters.every((f) => f(r)));
+      let result = matching();
       if (orderBy) {
         const { field, ascending } = orderBy;
         result = [...result].sort((a, b) => {
@@ -50,6 +56,8 @@ export function makeFakeCardSupabase(seed: Record<string, Row[]>, opts: { userId
         });
       }
       if (limitN !== null) result = result.slice(0, limitN);
+      if (rangeFrom !== null && rangeTo !== null) result = result.slice(rangeFrom, rangeTo + 1);
+      if (opts.maxRows !== undefined) result = result.slice(0, opts.maxRows);
       return result.map((r) =>
         projected ? Object.fromEntries(projected.filter((k) => k in r).map((k) => [k, r[k]])) : { ...r });
     };
@@ -65,6 +73,7 @@ export function makeFakeCardSupabase(seed: Record<string, Row[]>, opts: { userId
       is(field: string, value: unknown) { filters.push((r) => (r[field] ?? null) === value); return api; },
       order(field: string, o?: { ascending?: boolean }) { orderBy = { field, ascending: o?.ascending !== false }; return api; },
       limit(n: number) { limitN = n; return api; },
+      range(from: number, to: number) { rangeFrom = from; rangeTo = to; return api; },
       single() {
         if (failTables.has(table)) return Promise.resolve(failure());
         const r = run();
@@ -76,7 +85,9 @@ export function makeFakeCardSupabase(seed: Record<string, Row[]>, opts: { userId
         return Promise.resolve({ data: r[0] ?? null, error: null });
       },
       then(resolve: (v: { data: Row[] | null; error: unknown }) => unknown, reject?: (e: unknown) => unknown) {
-        const v = failTables.has(table) ? failure() : { data: run(), error: null };
+        const v = failTables.has(table)
+          ? failure()
+          : { data: run(), error: null, ...(selectOpts?.count === 'exact' ? { count: matching().length } : {}) };
         return Promise.resolve(v).then(resolve, reject);
       },
     };
@@ -108,7 +119,7 @@ export function makeFakeCardSupabase(seed: Record<string, Row[]>, opts: { userId
     auth: { getUser: async () => ({ data: { user: { id: opts.userId ?? 'user-1' } }, error: null }) },
     from(table: string) {
       return {
-        select: (columns?: string) => selectChain(table, columns),
+        select: (columns?: string, o?: { count?: string }) => selectChain(table, columns, o),
         upsert(row: Row, o?: { onConflict?: string }) {
           writes.push({ op: 'upsert', table, payload: row });
           const keys = (o?.onConflict ?? '').split(',').filter(Boolean);

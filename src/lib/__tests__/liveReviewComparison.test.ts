@@ -138,6 +138,8 @@ describe.skip('live review comparison — DISABLED, SPENDS REAL MONEY (see heade
     const fresh = await generateMonthlyReview({
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       supabase: admin as any,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      lettersClient: admin as any,
       householdId: HOUSEHOLD_ID,
       locale: 'en',
       timezone,

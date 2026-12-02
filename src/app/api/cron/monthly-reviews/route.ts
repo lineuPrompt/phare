@@ -5,6 +5,8 @@ import { getHouseholdTimezone } from '@/lib/householdTimezone';
 import { decideReview } from '@/lib/reviewSchedule';
 import { generateMonthlyReview } from '@/lib/monthlyReviewService';
 import { LetterGuardError } from '@/lib/letterGuards';
+import { ReviewPayloadMismatchError } from '@/lib/reviewPayloadCheck';
+import { selectAllRows, afterKey } from '@/lib/selectAllRows';
 import { topUpRecurringRules } from '@/lib/recurringTopUp';
 
 // ---------------------------------------------------------------------------
@@ -187,14 +189,19 @@ export async function GET(request: Request) {
         // Months with real ledger data, for the SAME threshold the coaching
         // layer uses. A second definition of "enough history" would drift from
         // the one the review's own prose is built on.
-        const { data: txMonths } = await admin
-          .from('transactions')
-          .select('date')
-          .eq('household_id', householdId);
-
-        const monthsWithData = new Set(
-          ((txMonths ?? []) as { date: string }[]).map((t) => t.date.slice(0, 7))
+        // Every row, paged (selectAllRows, 2026-12-02): a single request
+        // stopped at 1,000 of 2be22642's 1,313 rows without saying so.
+        const txMonths = await selectAllRows<{ id: string; date: string }>('transaction months', (afterId) =>
+          afterKey(
+            admin
+              .from('transactions')
+              .select('id, date', { count: 'exact' })
+              .eq('household_id', householdId),
+            afterId
+          )
         );
+
+        const monthsWithData = new Set(txMonths.map((t) => t.date.slice(0, 7)));
         const history = [...monthsWithData].map((month) => ({ month, hasRealData: true }));
 
         // ---- RECLAIM CORPSES BEFORE DECIDING ------------------------------
@@ -324,6 +331,7 @@ export async function GET(request: Request) {
             // ended. The row was labelled correctly and read wrongly.
             reviewMonth: month,
             userId: null,
+            lettersClient: admin,
           });
 
           const locale = household.locale === 'fr' ? 'fr' : 'en';
@@ -395,7 +403,11 @@ export async function GET(request: Request) {
               householdId,
               status: 'failed',
               month,
-              reason: genErr instanceof LetterGuardError ? 'guard_failed' : 'generation_failed',
+              // payload_mismatch: the review's figures disagreed with the
+              // dashboard or the Cards page, so nothing was sent to the model.
+              reason: genErr instanceof ReviewPayloadMismatchError
+                ? 'payload_mismatch'
+                : genErr instanceof LetterGuardError ? 'guard_failed' : 'generation_failed',
             });
           }
         }
